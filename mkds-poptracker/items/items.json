@@ -440,13 +440,13 @@
   {
     "type": "toggle",
     "name": "Time Trial Progress",
-    "img": "images/items/MKDS_Figure_8_Circuit_Course_Icon.png",
+    "img": "images/items/MKDS_Time_Trial_Progress_Icon.png",
     "codes": "progress_time_trial"
   },
   {
     "type": "toggle",
     "name": "Missions Progress",
-    "img": "images/items/1-1.PNG",
+    "img": "images/items/MKDS_Mission_Progress_Icon.png",
     "codes": "progress_missions"
   },
   {
@@ -455,12 +455,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_Figure_8_Circuit",
     "stages": [
-      {
-        "img": "images/items/MKDS_Figure_8_Circuit_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Figure_8_Circuit_Course_Icon.png"
       },
@@ -476,12 +470,6 @@
     "codes": "tt_Yoshi_Falls",
     "stages": [
       {
-        "img": "images/items/MKDS_Yoshi_Falls_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_Yoshi_Falls_Course_Icon.png"
       },
       {
@@ -495,12 +483,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_Cheep_Cheep_Beach",
     "stages": [
-      {
-        "img": "images/items/MKDS_Cheep_Cheep_Beach_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Cheep_Cheep_Beach_Course_Icon.png"
       },
@@ -516,12 +498,6 @@
     "codes": "tt_Luigi_s_Mansion",
     "stages": [
       {
-        "img": "images/items/MKDS_Luigi's_Mansion_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_Luigi's_Mansion_Course_Icon.png"
       },
       {
@@ -535,12 +511,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_Desert_Hills",
     "stages": [
-      {
-        "img": "images/items/MKDS_Desert_Hills_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Desert_Hills_Course_Icon.png"
       },
@@ -556,12 +526,6 @@
     "codes": "tt_Delfino_Square",
     "stages": [
       {
-        "img": "images/items/MKDS_Delfino_Square_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_Delfino_Square_Course_Icon.png"
       },
       {
@@ -575,12 +539,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_Waluigi_Pinball",
     "stages": [
-      {
-        "img": "images/items/MKDS_Waluigi_Pinball_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Waluigi_Pinball_Course_Icon.png"
       },
@@ -596,12 +554,6 @@
     "codes": "tt_Shroom_Ridge",
     "stages": [
       {
-        "img": "images/items/MKDS_Shroom_Ridge_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_Shroom_Ridge_Course_Icon.png"
       },
       {
@@ -615,12 +567,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_DK_Pass",
     "stages": [
-      {
-        "img": "images/items/MKDS_DK_Pass_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_DK_Pass_Course_Icon.png"
       },
@@ -636,12 +582,6 @@
     "codes": "tt_Tick_Tock_Clock",
     "stages": [
       {
-        "img": "images/items/MKDS_Tick-Tock_Clock_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_Tick-Tock_Clock_Course_Icon.png"
       },
       {
@@ -655,12 +595,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_Mario_Circuit",
     "stages": [
-      {
-        "img": "images/items/MKDS_Mario_Circuit_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Mario_Circuit_Course_Icon.png"
       },
@@ -676,12 +610,6 @@
     "codes": "tt_Airship_Fortress",
     "stages": [
       {
-        "img": "images/items/MKDS_Airship_Fortress_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_Airship_Fortress_Course_Icon.png"
       },
       {
@@ -695,12 +623,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_Wario_Stadium",
     "stages": [
-      {
-        "img": "images/items/MKDS_Wario_Stadium_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Wario_Stadium_Course_Icon.png"
       },
@@ -716,12 +638,6 @@
     "codes": "tt_Peach_Gardens",
     "stages": [
       {
-        "img": "images/items/MKDS_Peach_Gardens_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_Peach_Gardens_Course_Icon.png"
       },
       {
@@ -735,12 +651,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_Bowser_s_Castle",
     "stages": [
-      {
-        "img": "images/items/MKDS_Bowser_Castle_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Bowser_Castle_Course_Icon.png"
       },
@@ -756,12 +666,6 @@
     "codes": "tt_Rainbow_Road",
     "stages": [
       {
-        "img": "images/items/MKDS_Rainbow_Road_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_Rainbow_Road_Course_Icon.png"
       },
       {
@@ -775,12 +679,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_SNES_Mario_Circuit_1",
     "stages": [
-      {
-        "img": "images/items/MKDS_SNES_Mario_Circuit_1_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_SNES_Mario_Circuit_1_Course_Icon.png"
       },
@@ -796,12 +694,6 @@
     "codes": "tt_N64_Moo_Moo_Farm",
     "stages": [
       {
-        "img": "images/items/MKDS_N64_Moo_Moo_Farm_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_N64_Moo_Moo_Farm_Course_Icon.png"
       },
       {
@@ -815,12 +707,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_GBA_Peach_Circuit",
     "stages": [
-      {
-        "img": "images/items/MKDS_GBA_Peach_Circuit_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_GBA_Peach_Circuit_Course_Icon.png"
       },
@@ -836,12 +722,6 @@
     "codes": "tt_GCN_Luigi_Circuit",
     "stages": [
       {
-        "img": "images/items/MKDS_GCN_Luigi_Circuit_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_GCN_Luigi_Circuit_Course_Icon.png"
       },
       {
@@ -855,12 +735,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_SNES_Donut_Plains_1",
     "stages": [
-      {
-        "img": "images/items/MKDS_SNES_Donut_Plains_1_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_SNES_Donut_Plains_1_Course_Icon.png"
       },
@@ -876,12 +750,6 @@
     "codes": "tt_N64_Frappe_Snowland",
     "stages": [
       {
-        "img": "images/items/MKDS_N64_Frappe_Snowland_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_N64_Frappe_Snowland_Course_Icon.png"
       },
       {
@@ -895,12 +763,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_GBA_Bowser_Castle_2",
     "stages": [
-      {
-        "img": "images/items/MKDS_GBA_Bowser_Castle_2_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_GBA_Bowser_Castle_2_Course_Icon.png"
       },
@@ -916,12 +778,6 @@
     "codes": "tt_GCN_Baby_Park",
     "stages": [
       {
-        "img": "images/items/MKDS_GCN_Baby_Park_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_GCN_Baby_Park_Course_Icon.png"
       },
       {
@@ -935,12 +791,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_SNES_Koopa_Beach_2",
     "stages": [
-      {
-        "img": "images/items/MKDS_SNES_Koopa_Beach_2_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_SNES_Koopa_Beach_2_Course_Icon.png"
       },
@@ -956,12 +806,6 @@
     "codes": "tt_N64_Choco_Mountain",
     "stages": [
       {
-        "img": "images/items/MKDS_N64_Choco_Mountain_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_N64_Choco_Mountain_Course_Icon.png"
       },
       {
@@ -975,12 +819,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_GBA_Luigi_Circuit",
     "stages": [
-      {
-        "img": "images/items/MKDS_GBA_Luigi_Circuit_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_GBA_Luigi_Circuit_Course_Icon.png"
       },
@@ -996,12 +834,6 @@
     "codes": "tt_GCN_Mushroom_Bridge",
     "stages": [
       {
-        "img": "images/items/MKDS_GCN_Mushroom_Bridge_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_GCN_Mushroom_Bridge_Course_Icon.png"
       },
       {
@@ -1015,12 +847,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_SNES_Choco_Island_2",
     "stages": [
-      {
-        "img": "images/items/MKDS_SNES_Choco_Island_2_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_SNES_Choco_Island_2_Course_Icon.png"
       },
@@ -1036,12 +862,6 @@
     "codes": "tt_N64_Banshee_Boardwalk",
     "stages": [
       {
-        "img": "images/items/MKDS_N64_Banshee_Boardwalk_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_N64_Banshee_Boardwalk_Course_Icon.png"
       },
       {
@@ -1055,12 +875,6 @@
     "initial_stage_idx": 0,
     "codes": "tt_GBA_Sky_Garden",
     "stages": [
-      {
-        "img": "images/items/MKDS_GBA_Sky_Garden_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_GBA_Sky_Garden_Course_Icon.png"
       },
@@ -1076,12 +890,6 @@
     "codes": "tt_GCN_Yoshi_Circuit",
     "stages": [
       {
-        "img": "images/items/MKDS_GCN_Yoshi_Circuit_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_GCN_Yoshi_Circuit_Course_Icon.png"
       },
       {
@@ -1095,12 +903,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L1M1",
     "stages": [
-      {
-        "img": "images/items/1-1.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/1-1.PNG"
       },
@@ -1116,12 +918,6 @@
     "codes": "mission_L1M2",
     "stages": [
       {
-        "img": "images/items/1-2.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/1-2.PNG"
       },
       {
@@ -1135,12 +931,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L1M3",
     "stages": [
-      {
-        "img": "images/items/1-3.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/1-3.PNG"
       },
@@ -1156,12 +946,6 @@
     "codes": "mission_L1M4",
     "stages": [
       {
-        "img": "images/items/1-4.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/1-4.PNG"
       },
       {
@@ -1175,12 +959,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L1M5",
     "stages": [
-      {
-        "img": "images/items/1-5.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/1-5.PNG"
       },
@@ -1196,12 +974,6 @@
     "codes": "mission_L1M6",
     "stages": [
       {
-        "img": "images/items/1-6.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/1-6.PNG"
       },
       {
@@ -1215,12 +987,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L1M7",
     "stages": [
-      {
-        "img": "images/items/1-7.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/1-7.PNG"
       },
@@ -1236,12 +1002,6 @@
     "codes": "mission_L1M8",
     "stages": [
       {
-        "img": "images/items/1-8.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/1-8.PNG"
       },
       {
@@ -1255,12 +1015,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L1M9",
     "stages": [
-      {
-        "img": "images/items/MKDS_Big_Bully_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Big_Bully_Course_Icon.png"
       },
@@ -1276,12 +1030,6 @@
     "codes": "mission_L2M1",
     "stages": [
       {
-        "img": "images/items/2-1.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/2-1.PNG"
       },
       {
@@ -1295,12 +1043,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L2M2",
     "stages": [
-      {
-        "img": "images/items/2-2.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/2-2.PNG"
       },
@@ -1316,12 +1058,6 @@
     "codes": "mission_L2M3",
     "stages": [
       {
-        "img": "images/items/2-3.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/2-3.PNG"
       },
       {
@@ -1335,12 +1071,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L2M4",
     "stages": [
-      {
-        "img": "images/items/2-4.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/2-4.PNG"
       },
@@ -1356,12 +1086,6 @@
     "codes": "mission_L2M5",
     "stages": [
       {
-        "img": "images/items/2-5.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/2-5.PNG"
       },
       {
@@ -1375,12 +1099,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L2M6",
     "stages": [
-      {
-        "img": "images/items/2-6.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/2-6.PNG"
       },
@@ -1396,12 +1114,6 @@
     "codes": "mission_L2M7",
     "stages": [
       {
-        "img": "images/items/2-7.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/2-7.PNG"
       },
       {
@@ -1415,12 +1127,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L2M8",
     "stages": [
-      {
-        "img": "images/items/2-8.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/2-8.PNG"
       },
@@ -1436,12 +1142,6 @@
     "codes": "mission_L2M9",
     "stages": [
       {
-        "img": "images/items/MKDS_Eyerok_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_Eyerok_Course_Icon.png"
       },
       {
@@ -1455,12 +1155,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L3M1",
     "stages": [
-      {
-        "img": "images/items/3-1.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/3-1.PNG"
       },
@@ -1476,12 +1170,6 @@
     "codes": "mission_L3M2",
     "stages": [
       {
-        "img": "images/items/3-2.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/3-2.PNG"
       },
       {
@@ -1495,12 +1183,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L3M3",
     "stages": [
-      {
-        "img": "images/items/3-3.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/3-3.PNG"
       },
@@ -1516,12 +1198,6 @@
     "codes": "mission_L3M4",
     "stages": [
       {
-        "img": "images/items/3-4.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/3-4.PNG"
       },
       {
@@ -1535,12 +1211,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L3M5",
     "stages": [
-      {
-        "img": "images/items/3-5.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/3-5.PNG"
       },
@@ -1556,12 +1226,6 @@
     "codes": "mission_L3M6",
     "stages": [
       {
-        "img": "images/items/3-6.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/3-6.PNG"
       },
       {
@@ -1575,12 +1239,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L3M7",
     "stages": [
-      {
-        "img": "images/items/3-7.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/3-7.PNG"
       },
@@ -1596,12 +1254,6 @@
     "codes": "mission_L3M8",
     "stages": [
       {
-        "img": "images/items/3-8.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/3-8.PNG"
       },
       {
@@ -1615,12 +1267,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L3M9",
     "stages": [
-      {
-        "img": "images/items/MKDS_Goomboss_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Goomboss_Course_Icon.png"
       },
@@ -1636,12 +1282,6 @@
     "codes": "mission_L4M1",
     "stages": [
       {
-        "img": "images/items/4-1.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/4-1.PNG"
       },
       {
@@ -1655,12 +1295,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L4M2",
     "stages": [
-      {
-        "img": "images/items/4-2.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/4-2.PNG"
       },
@@ -1676,12 +1310,6 @@
     "codes": "mission_L4M3",
     "stages": [
       {
-        "img": "images/items/4-3.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/4-3.PNG"
       },
       {
@@ -1695,12 +1323,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L4M4",
     "stages": [
-      {
-        "img": "images/items/4-4.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/4-4.PNG"
       },
@@ -1716,12 +1338,6 @@
     "codes": "mission_L4M5",
     "stages": [
       {
-        "img": "images/items/4-5.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/4-5.PNG"
       },
       {
@@ -1735,12 +1351,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L4M6",
     "stages": [
-      {
-        "img": "images/items/4-6.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/4-6.PNG"
       },
@@ -1756,12 +1366,6 @@
     "codes": "mission_L4M7",
     "stages": [
       {
-        "img": "images/items/4-7.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/4-7.PNG"
       },
       {
@@ -1775,12 +1379,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L4M8",
     "stages": [
-      {
-        "img": "images/items/4-8.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/4-8.PNG"
       },
@@ -1796,12 +1394,6 @@
     "codes": "mission_L4M9",
     "stages": [
       {
-        "img": "images/items/MKDS_King_Boo_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_King_Boo_Course_Icon.png"
       },
       {
@@ -1815,12 +1407,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L5M1",
     "stages": [
-      {
-        "img": "images/items/5-1.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/5-1.PNG"
       },
@@ -1836,12 +1422,6 @@
     "codes": "mission_L5M2",
     "stages": [
       {
-        "img": "images/items/5-2.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/5-2.PNG"
       },
       {
@@ -1855,12 +1435,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L5M3",
     "stages": [
-      {
-        "img": "images/items/5-3.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/5-3.PNG"
       },
@@ -1876,12 +1450,6 @@
     "codes": "mission_L5M4",
     "stages": [
       {
-        "img": "images/items/5-4.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/5-4.PNG"
       },
       {
@@ -1895,12 +1463,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L5M5",
     "stages": [
-      {
-        "img": "images/items/5-5.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/5-5.PNG"
       },
@@ -1916,12 +1478,6 @@
     "codes": "mission_L5M6",
     "stages": [
       {
-        "img": "images/items/5-6.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/5-6.PNG"
       },
       {
@@ -1935,12 +1491,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L5M7",
     "stages": [
-      {
-        "img": "images/items/5-7.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/5-7.PNG"
       },
@@ -1956,12 +1506,6 @@
     "codes": "mission_L5M8",
     "stages": [
       {
-        "img": "images/items/5-8.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/5-8.PNG"
       },
       {
@@ -1975,12 +1519,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L5M9",
     "stages": [
-      {
-        "img": "images/items/MKDS_Big_Bob-omb_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Big_Bob-omb_Course_Icon.png"
       },
@@ -1996,12 +1534,6 @@
     "codes": "mission_L6M1",
     "stages": [
       {
-        "img": "images/items/6-1.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/6-1.PNG"
       },
       {
@@ -2015,12 +1547,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L6M2",
     "stages": [
-      {
-        "img": "images/items/6-2.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/6-2.PNG"
       },
@@ -2036,12 +1562,6 @@
     "codes": "mission_L6M3",
     "stages": [
       {
-        "img": "images/items/6-3.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/6-3.PNG"
       },
       {
@@ -2055,12 +1575,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L6M4",
     "stages": [
-      {
-        "img": "images/items/6-4.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/6-4.PNG"
       },
@@ -2076,12 +1590,6 @@
     "codes": "mission_L6M5",
     "stages": [
       {
-        "img": "images/items/6-5.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/6-5.PNG"
       },
       {
@@ -2095,12 +1603,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L6M6",
     "stages": [
-      {
-        "img": "images/items/6-6.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/6-6.PNG"
       },
@@ -2116,12 +1618,6 @@
     "codes": "mission_L6M7",
     "stages": [
       {
-        "img": "images/items/6-7.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/6-7.PNG"
       },
       {
@@ -2135,12 +1631,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L6M8",
     "stages": [
-      {
-        "img": "images/items/6-8.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/6-8.PNG"
       },
@@ -2156,12 +1646,6 @@
     "codes": "mission_L6M9",
     "stages": [
       {
-        "img": "images/items/MKDS_Chief_Chilly_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/MKDS_Chief_Chilly_Course_Icon.png"
       },
       {
@@ -2175,12 +1659,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L7M1",
     "stages": [
-      {
-        "img": "images/items/7-1.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/7-1.PNG"
       },
@@ -2196,12 +1674,6 @@
     "codes": "mission_L7M2",
     "stages": [
       {
-        "img": "images/items/7-2.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/7-2.PNG"
       },
       {
@@ -2215,12 +1687,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L7M3",
     "stages": [
-      {
-        "img": "images/items/7-3.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/7-3.PNG"
       },
@@ -2236,12 +1702,6 @@
     "codes": "mission_L7M4",
     "stages": [
       {
-        "img": "images/items/7-4.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/7-4.PNG"
       },
       {
@@ -2255,12 +1715,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L7M5",
     "stages": [
-      {
-        "img": "images/items/7-5.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/7-5.PNG"
       },
@@ -2276,12 +1730,6 @@
     "codes": "mission_L7M6",
     "stages": [
       {
-        "img": "images/items/7-6.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/7-6.PNG"
       },
       {
@@ -2295,12 +1743,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L7M7",
     "stages": [
-      {
-        "img": "images/items/7-7.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/7-7.PNG"
       },
@@ -2316,12 +1758,6 @@
     "codes": "mission_L7M8",
     "stages": [
       {
-        "img": "images/items/7-8.PNG",
-        "img_mods": [
-          "grey"
-        ]
-      },
-      {
         "img": "images/items/7-8.PNG"
       },
       {
@@ -2335,12 +1771,6 @@
     "initial_stage_idx": 0,
     "codes": "mission_L7M9",
     "stages": [
-      {
-        "img": "images/items/MKDS_Wiggler_Course_Icon.png",
-        "img_mods": [
-          "grey"
-        ]
-      },
       {
         "img": "images/items/MKDS_Wiggler_Course_Icon.png"
       },

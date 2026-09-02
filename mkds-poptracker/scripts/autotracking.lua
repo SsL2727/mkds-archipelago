@@ -96,6 +96,59 @@
 -- name", pipe-delimited arguments). NOT YET TESTED against a real PopTracker install -
 -- flagging honestly rather than claiming this works untested, matching this project's
 -- established practice (see NOTES.md).
+--
+-- REDESIGNED 2026-08-11, per direct user direction, two changes:
+-- (1) worlds/mkds's active/required split (see rules.py's module docstring):
+--     PROGRESS_REQUIRED_LIST_KEY's slot_data keys renamed from required_cups_in_order/
+--     required_time_trials_in_order/required_missions_in_order to active_cups_in_order/
+--     active_time_trials_in_order/active_missions_in_order - a category can now be
+--     active (real, checkable locations/items) without being goal-required, so the old
+--     names no longer describe what's actually there. PROGRESS_REQUIRED_COUNT_KEY
+--     (required_cup_win_count/etc.) is UNCHANGED - it already meant "the goal's target",
+--     still does.
+-- (2) New "!" text overlay for anything unlocked-but-not-yet-completed AND whose
+--     category is goal-required (required_*_win_count > 0) - see is_category_required/
+--     update_needed_overlay/update_cup_needed_overlay below. Uses the SAME :SetOverlay
+--     Lua method the progress counters above already rely on (confirmed working for
+--     items.json objects) - for Cups specifically (real PopTracker locations, a
+--     different object type from items) this is NOT yet confirmed to work the same way,
+--     flagged at that function's own definition.
+--
+-- REDESIGNED 2026-08-11 (second pass, later the same day), per direct user direction:
+-- items.json Time Trial/Mission progressive items dropped from 3 stages back to 2 -
+-- PopTracker doesn't need an explicit "img_mods": ["grey"] stage 0 to show a locked
+-- look, it defaults that on its own (see generate_pack.py's _progressive_item_2stage).
+-- Signal group 3 above (item received / bootstrap-free entry) no longer advances
+-- .CurrentStage at all - there's nothing to advance to anymore (stage 0 now covers both
+-- "locked" and "unlocked, not completed"; stage 1 is reserved for "completed"). Whether
+-- the unlock item was received is now tracked separately, in the new progressive_
+-- unlocked table (mirrors cup_unlocked) - purely so update_needed_overlay's "!" check
+-- (signal group in point (2) above) can still tell "reachable but not done" apart from
+-- "not reachable yet", which the visual stage alone no longer distinguishes. Signal
+-- group 5's completion stage is now 1 (was 2) - see LOCATION_NAME_TO_ITEM_STAGE's own
+-- generation comment in generate_pack.py.
+--
+-- REVERTED 2026-08-12, per direct user report after live testing: "time trials and
+-- missions aren't updating, they only update after clearing a mission so the tracker
+-- goes from locked to cleared." The second pass's own premise was wrong - PopTracker
+-- does NOT default a progressive item's first stage to a locked look on its own; stage 0
+-- rendered IDENTICALLY whether the unlock item had been received or not, so the player
+-- saw no feedback at all until actual completion. Back to 3 stages (generate_pack.py's
+-- _progressive_item_3stage, restored) with the explicit "grey" img_mods on stage 0 -
+-- this exact design was already confirmed working live once before (see the fourth pass
+-- above, "You had the working before"). progressive_unlocked/its second-pass call sites
+-- are reverted back to the CurrentStage-based checks the fourth pass used - see each
+-- one's own comment below for what changed back.
+--
+-- REDESIGNED BACK TO 2 STAGES, 2026-08-12 (same day, later), per direct and explicit
+-- user direction: the player supplied their own edited items.json with the locked
+-- (grey img_mods) stage deliberately removed, confirmed this was intentional ("removed
+-- the locked state") rather than stale content, and asked to keep exactly that format.
+-- This re-applies the second pass's own design (2-stage items, progressive_unlocked
+-- table, .CurrentStage no longer distinguishing locked from unlocked) - see each call
+-- site's own comment below. The known tradeoff from the second pass (no visual
+-- difference between "locked" and "unlocked, not yet completed") is a DELIBERATE choice
+-- this time, not an oversight - not reverting again without direct user request.
 
 ScriptHost:LoadScript("scripts/item_name_to_code.lua")
 ScriptHost:LoadScript("scripts/progressive_item_codes.lua")
@@ -110,6 +163,16 @@ ScriptHost:LoadScript("scripts/location_item_stage_mapping.lua")
 -- is received (see onItemReceived) - mirrors worlds/mkds/rules.py's set_rules exactly
 -- (one bootstrap cup free, every other cup gated on its own individually-named item).
 local cup_unlocked = {}
+
+-- Whether a Time Trial/Mission's own unlock item has been received (item code -> true).
+-- Used to be represented by a dedicated .CurrentStage of its own (stage 1 of 3) - now
+-- that items.json progressive items only have 2 stages (see generate_pack.py's
+-- _progressive_item_2stage - a deliberate player choice, see module docstring),
+-- "received the unlock item" is tracked here in Lua instead, purely so update_needed_
+-- overlay can still tell "!" apart from "locked, not yet reachable" - mirrors
+-- cup_unlocked above exactly, just for items instead of locations. Rebuilt from scratch
+-- on every onClear, same as cup_unlocked.
+local progressive_unlocked = {}
 
 -- Called from locations/cups.json's "$mkds_cup_accessible|<name>" access rule - must be
 -- a GLOBAL function (not local) for PopTracker's $-rule dispatch to find it by name.
@@ -141,10 +204,21 @@ local PROGRESS_CODE = {
     missions = "progress_missions",
 }
 
+-- REDESIGNED 2026-08-11 (see worlds/mkds/rules.py's module docstring's active/required
+-- split): renamed from required_cups_in_order/required_time_trials_in_order/required_
+-- missions_in_order - these slot_data keys now mean "this category is active in the AP
+-- economy" (driven by its own Randomize option), NOT "this category is required for the
+-- goal" (that's PROGRESS_REQUIRED_COUNT_KEY below, unchanged - still nonzero only when
+-- the selected Goal actually uses that category). A category can now be active (non-
+-- empty list here) with a 0 win_count (not goal-required) - the "0/0" fallback in
+-- set_progress_overlay below still ends up showing "0/0" either way (see that function),
+-- so this rename alone is enough to keep the progress counters correct; is_category_
+-- required below is what the NEW "!" overlay (update_needed_overlay/
+-- update_cup_needed_overlay) uses to tell "active" and "required" apart.
 local PROGRESS_REQUIRED_LIST_KEY = {
-    cups = "required_cups_in_order",
-    time_trial = "required_time_trials_in_order",
-    missions = "required_missions_in_order",
+    cups = "active_cups_in_order",
+    time_trial = "active_time_trials_in_order",
+    missions = "active_missions_in_order",
 }
 
 local PROGRESS_REQUIRED_COUNT_KEY = {
@@ -185,9 +259,73 @@ local function update_all_progress_displays()
     set_progress_overlay("missions")
 end
 
+-- ADDED 2026-08-11, per direct user direction ("Add back the ! to poptracker for cups,
+-- time trials, and missions that the check was sent but they haven't been complete yet,
+-- meaning they are still needed to count towards the goal"): a "!" text overlay for any
+-- cup/track/mission that's unlocked-but-not-yet-completed AND whose category actually
+-- counts toward this seed's goal (required_*_win_count > 0 - see worlds/mkds/rules.py's
+-- module docstring's active/required split). An active-but-not-goal-required category
+-- (Randomize on, Goal doesn't use it) never shows "!" - completing it is never necessary,
+-- only optional bonus checks.
+--
+-- is_category_required reuses PROGRESS_REQUIRED_COUNT_KEY (unchanged by the active/
+-- required rename above - it already meant "the goal's target count", still does).
+local function is_category_required(category)
+    local target = cached_slot_data[PROGRESS_REQUIRED_COUNT_KEY[category]]
+    return target ~= nil and target > 0
+end
+
+-- Time Trial/Mission progressive items (Cups use update_cup_needed_overlay below - real
+-- PopTracker locations+sections, a different object type). :SetOverlay on a progressive
+-- item's object is the SAME confirmed-working API set_progress_overlay above already
+-- uses (just a different object) - PROGRESSIVE_ITEM_CATEGORY (generated) tells this
+-- which progress category a given item code belongs to.
+--
+-- Back to 2 stages (see module docstring) - "unlocked but not complete" is
+-- progressive_unlocked[code] == true (the item was received) AND obj.CurrentStage == 0
+-- (not completed yet), since the visual stage alone no longer distinguishes locked from
+-- unlocked.
+local function update_needed_overlay(code)
+    local category = PROGRESSIVE_ITEM_CATEGORY[code]
+    if category == nil then
+        return
+    end
+    local obj = Tracker:FindObjectForCode(code)
+    if obj == nil then
+        return
+    end
+    if progressive_unlocked[code] == true and obj.CurrentStage == 0 and is_category_required(category) then
+        obj:SetOverlay("!")
+    else
+        obj:SetOverlay("")
+    end
+end
+
+-- Cups' own "!": unlike Time Trial/Missions, Cups are real PopTracker locations+sections
+-- (cup_unlocked table, not an items.json .CurrentStage) - "unlocked but not complete" is
+-- "cup_unlocked[cup_name] and its Win section isn't checked yet". NOT YET CONFIRMED that
+-- :SetOverlay is available on a location/section object the same way it's confirmed for
+-- items above (this pack has no live-tested confirmation either way) - flagged honestly
+-- rather than claimed working, matching this file's own established practice (see module
+-- docstring).
+local function update_cup_needed_overlay(cup_name)
+    local obj = Tracker:FindObjectForCode("@" .. cup_name .. "/Win")
+    if obj == nil then
+        return
+    end
+    local unlocked = cup_unlocked[cup_name] == true
+    local checked = obj.AvailableChestCount == 0
+    if unlocked and not checked and is_category_required("cups") then
+        obj:SetOverlay("!")
+    else
+        obj:SetOverlay("")
+    end
+end
+
 local function onItemReceived(index, item_id, item_name, player_number)
     if CUP_NAME_SET[item_name] then
         cup_unlocked[item_name] = true
+        update_cup_needed_overlay(item_name)
         return
     end
 
@@ -205,12 +343,12 @@ local function onItemReceived(index, item_id, item_name, player_number)
     end
 
     if PROGRESSIVE_ITEM_CODES[code] then
-        -- Never downgrade - a location-checked event could in principle arrive before
-        -- its item-received counterpart on a slow/reordered connection, and receiving
-        -- the unlock item afterward shouldn't un-complete it.
-        if obj.CurrentStage < 1 then
-            obj.CurrentStage = 1
-        end
+        -- 2-stage design (see module docstring): receiving the unlock item no longer
+        -- bumps .CurrentStage - there's nothing to bump to (stage 0 covers "not
+        -- completed" regardless of locked/unlocked; stage 1 is "completed"). Just
+        -- record the item as received for update_needed_overlay's own "!" check.
+        progressive_unlocked[code] = true
+        update_needed_overlay(code)
     else
         obj.Active = true
     end
@@ -236,28 +374,80 @@ local function set_item_stage_checked(code, stage)
     local obj = Tracker:FindObjectForCode(code)
     if obj ~= nil and obj.CurrentStage < stage then
         obj.CurrentStage = stage
+        update_needed_overlay(code)  -- stage advanced to 1 (completed) - clears any "!"
     end
 end
 
-local function onLocationChecked(location_id, location_name)
-    local section_entry = LOCATION_NAME_TO_SECTION[location_name]
-    if section_entry ~= nil then
-        mark_section_checked(section_entry.location, section_entry.section)
+-- REDESIGNED 2026-08-12, per direct user direction ("Update the poptracker to look at
+-- the actual completion for the progress tracker instead of if the check is cleared or
+-- not"): this pack has no live game-memory access (it's "ap"-flagged, not a memory-
+-- reading autotracker - see manifest.json) - Archipelago.CheckedLocations, the server's
+-- own authoritative record of which of THIS player's locations have actually been
+-- checked, is the closest thing to "actual completion" this pack can read. Previously
+-- only the onClear reconnect path resynced against that full set; the far more common
+-- case - a location arriving via onLocationChecked during an active session - instead
+-- trusted that ONE event's own (location_id, location_name) and applied an incremental
+-- delta (progress_checked_counts[category] + 1). That's only correct if every individual
+-- event is guaranteed to arrive exactly once, which the ongoing check-sending bugs
+-- elsewhere in this project (see worlds/mkds/client.py's _check_cup_result bug history)
+-- make a bad assumption to keep leaning on here - a check that never sends, or that
+-- lands out of order, would leave the incremental counter (and section/stage state)
+-- silently wrong until the next reconnect.
+--
+-- sync_all_checked_state fully recomputes ALL checked-completion state (section checked-
+-- ness, Time Trial/Mission item stages, all three progress counters) directly from
+-- Archipelago.CheckedLocations every time it's called - idempotent and self-healing, not
+-- an incremental trust. Both onClear and onLocationChecked now call this SAME function;
+-- onLocationChecked no longer looks at its own event's payload at all beyond triggering a
+-- resync, since the full authoritative set is strictly more trustworthy than any single
+-- event.
+local function sync_all_checked_state()
+    progress_checked_counts = { cups = 0, time_trial = 0, missions = 0 }
+
+    for _, entry in pairs(LOCATION_NAME_TO_SECTION) do
+        mark_section_unchecked(entry.location, entry.section)
     end
-    local stage_entry = LOCATION_NAME_TO_ITEM_STAGE[location_name]
-    if stage_entry ~= nil then
-        set_item_stage_checked(stage_entry.code, stage_entry.stage)
+    for _, entry in pairs(LOCATION_NAME_TO_ITEM_STAGE) do
+        local obj = Tracker:FindObjectForCode(entry.code)
+        if obj ~= nil then
+            obj.CurrentStage = 0
+            obj:SetOverlay("")
+        end
     end
 
-    -- Only top-tier locations (cup "- Win", track "- Staff Ghost Beaten", mission
-    -- "- Clear") appear in this table (see generate_pack.py) - Silver/Bronze/race
-    -- placements never bump a progress counter, matching what worlds/mkds/rules.py's
-    -- completion_condition and client.py's _check_goal_complete actually count.
-    local category = LOCATION_NAME_TO_PROGRESS_CATEGORY[location_name]
-    if category ~= nil then
-        progress_checked_counts[category] = progress_checked_counts[category] + 1
-        update_all_progress_displays()
+    -- nil on PopTracker installs older than 0.25.2 (see manifest.json's min_poptracker_
+    -- version) - fails safe to "nothing confirmed checked yet" rather than erroring.
+    local checked = Archipelago.CheckedLocations
+    if checked ~= nil then
+        for _, location_id in ipairs(checked) do
+            local section_entry = LOCATION_ID_TO_SECTION[location_id]
+            if section_entry ~= nil then
+                mark_section_checked(section_entry.location, section_entry.section)
+                if section_entry.section == "Win" and CUP_NAME_SET[section_entry.location] then
+                    update_cup_needed_overlay(section_entry.location)
+                end
+            end
+            local stage_entry = LOCATION_ID_TO_ITEM_STAGE[location_id]
+            if stage_entry ~= nil then
+                set_item_stage_checked(stage_entry.code, stage_entry.stage)
+            end
+            -- Only top-tier locations (cup "- Win", track "- Staff Ghost Beaten",
+            -- mission "- Clear") appear in this table (see generate_pack.py) -
+            -- Silver/Bronze/race placements never bump a progress counter, matching what
+            -- worlds/mkds/rules.py's completion_condition and client.py's
+            -- _check_goal_complete actually count.
+            local category = LOCATION_ID_TO_PROGRESS_CATEGORY[location_id]
+            if category ~= nil then
+                progress_checked_counts[category] = progress_checked_counts[category] + 1
+            end
+        end
     end
+
+    update_all_progress_displays()
+end
+
+local function onLocationChecked(location_id, location_name)
+    sync_all_checked_state()
 end
 
 local function activate_free_entry(slot_data, list_name)
@@ -285,8 +475,9 @@ local function activate_bootstrap_progressive(slot_data, key_name)
     -- bootstrap/mission_bootstrap - a bare item name, NOT a list[0] like
     -- character_unlock_order/kart_unlock_order use just below) never generates its own
     -- AP item event - see worlds/mkds/rules.py's choose_category_bootstrap. Mirrors
-    -- cup_bootstrap's own direct handling below, just advancing an items.json
-    -- progressive item's stage instead of the Lua-only cup_unlocked table.
+    -- cup_bootstrap's own direct handling below, just marking progressive_unlocked
+    -- instead of the Lua-only cup_unlocked table (2-stage design - see module docstring
+    -- - no .CurrentStage to bump to for "unlocked" anymore).
     local name = slot_data[key_name]
     if name == nil then
         return
@@ -295,10 +486,8 @@ local function activate_bootstrap_progressive(slot_data, key_name)
     if code == nil then
         return
     end
-    local obj = Tracker:FindObjectForCode(code)
-    if obj ~= nil and obj.CurrentStage < 1 then
-        obj.CurrentStage = 1
-    end
+    progressive_unlocked[code] = true
+    update_needed_overlay(code)
 end
 
 local function onClear(slot_data)
@@ -306,30 +495,60 @@ local function onClear(slot_data)
     -- inactive state before AP replays items_received (which re-fires onItemReceived for
     -- each), so a reconnect doesn't leave stale state from a previous session/seed on
     -- screen.
-    progress_checked_counts = { cups = 0, time_trial = 0, missions = 0 }
+    --
+    -- REAL BUG FIXED 2026-08-24, per direct user report ("Mission and Time Trials
+    -- aren't showing up as unlocked" / "after winning Leaf Cup all the checks reset to
+    -- not collected"): this used to unconditionally wipe cup_unlocked/progressive_
+    -- unlocked/Character-Kart .Active back to blank on EVERY call, trusting that AP's
+    -- item replay-on-connect (see the comment on sync_all_checked_state's call below)
+    -- would always immediately re-derive the correct state afterward - PopTracker's own
+    -- docs confirm AddClearHandler CAN fire more than once per session (any reconnect,
+    -- not just the first) but don't document an equivalent GUARANTEED item replay the
+    -- way Archipelago.CheckedLocations is a guaranteed full snapshot (which is exactly
+    -- why sync_all_checked_state exists for the location side - nothing analogous
+    -- existed for cup_unlocked/progressive_unlocked). A stray mid-session reconnect (a
+    -- network blip, or the kind of moment a burst of LocationChecks - like a cup win
+    -- sending Bronze+Silver+Win together - could plausibly trigger) could wipe this
+    -- Lua-only state and never get it back if the replay didn't re-fire or raced with
+    -- this reset.
+    --
+    -- SECOND BUG this fix also has to avoid (found immediately after fixing the first
+    -- one this same way, per user follow-up: "way more missions are showing as
+    -- unlocked than are actually unlocked" / "all drivers and karts are showing as
+    -- unlocked"): simply never wiping this state is ALSO wrong - Lua script variables
+    -- persist for the whole PopTracker process, independent of any one Archipelago
+    -- connection, so anything derived from a DIFFERENT seed/room this same process
+    -- had connected to before (an earlier test seed, or a stale on-disk saved tracker
+    -- state restored on app launch - cached_slot_data itself is a plain Lua local, NOT
+    -- part of that on-disk save, so it always starts blank on a fresh launch even when
+    -- the tracker OBJECTS it's compared against were just restored non-blank) would
+    -- keep incorrectly showing as unlocked regardless of the CURRENT seed's real state.
+    --
+    -- Fix: only wipe when a same-seed fingerprint (slot_data's three per-seed random
+    -- bootstrap picks - cup_bootstrap/time_trial_bootstrap/mission_bootstrap, see
+    -- rules.choose_category_bootstrap) DIFFERS from the previous onClear's cached
+    -- values - a reconnect to the SAME seed keeps whatever was already correctly
+    -- derived; a genuinely different seed (or the very first onClear of a fresh launch,
+    -- comparing against nothing) gets the full wipe.
+    local same_seed = (
+        cached_slot_data.cup_bootstrap ~= nil
+        or cached_slot_data.time_trial_bootstrap ~= nil
+        or cached_slot_data.mission_bootstrap ~= nil
+    ) and cached_slot_data.cup_bootstrap == (slot_data or {}).cup_bootstrap
+        and cached_slot_data.time_trial_bootstrap == (slot_data or {}).time_trial_bootstrap
+        and cached_slot_data.mission_bootstrap == (slot_data or {}).mission_bootstrap
 
-    cup_unlocked = {}
+    if not same_seed then
+        cup_unlocked = {}
+        progressive_unlocked = {}
 
-    for _, code in pairs(ITEM_NAME_TO_CODE) do
-        if not PROGRESSIVE_ITEM_CODES[code] then
-            local obj = Tracker:FindObjectForCode(code)
-            if obj ~= nil then
-                obj.Active = false
+        for _, code in pairs(ITEM_NAME_TO_CODE) do
+            if not PROGRESSIVE_ITEM_CODES[code] then
+                local obj = Tracker:FindObjectForCode(code)
+                if obj ~= nil then
+                    obj.Active = false
+                end
             end
-        end
-    end
-
-    for _, entry in pairs(LOCATION_NAME_TO_SECTION) do
-        mark_section_unchecked(entry.location, entry.section)
-    end
-
-    -- Resets every Time Trial/Mission progressive item back to stage 0 (locked) - covers
-    -- every such item since LOCATION_NAME_TO_ITEM_STAGE has exactly one entry per track/
-    -- mission (its completion location), same roster as PROGRESSIVE_ITEM_CODES.
-    for _, entry in pairs(LOCATION_NAME_TO_ITEM_STAGE) do
-        local obj = Tracker:FindObjectForCode(entry.code)
-        if obj ~= nil then
-            obj.CurrentStage = 0
         end
     end
 
@@ -342,36 +561,21 @@ local function onClear(slot_data)
 
     if slot_data.cup_bootstrap ~= nil then
         cup_unlocked[slot_data.cup_bootstrap] = true
+        update_cup_needed_overlay(slot_data.cup_bootstrap)
     end
 
-    -- Resync already-CHECKED locations after a reconnect. AddItemHandler's own
-    -- replay-on-connect already covers Character/Kart items and received Cup unlock
-    -- items (AP replays items_received automatically) - nothing replays past location
-    -- checks the same way, so without this, every already-won cup/track
-    -- placement/beaten ghost/cleared mission would incorrectly show as unchecked until
-    -- re-completed (which can't happen, a location can only be checked once), and
-    -- progress_checked_counts would incorrectly start back at 0 every reconnect.
-    local checked = Archipelago.CheckedLocations
-    if checked ~= nil then
-        for _, location_id in ipairs(checked) do
-            local section_entry = LOCATION_ID_TO_SECTION[location_id]
-            if section_entry ~= nil then
-                mark_section_checked(section_entry.location, section_entry.section)
-            end
-            local stage_entry = LOCATION_ID_TO_ITEM_STAGE[location_id]
-            if stage_entry ~= nil then
-                set_item_stage_checked(stage_entry.code, stage_entry.stage)
-            end
-            local category = LOCATION_ID_TO_PROGRESS_CATEGORY[location_id]
-            if category ~= nil then
-                progress_checked_counts[category] = progress_checked_counts[category] + 1
-            end
-        end
-    end
-
-    -- Must run last - depends on cached_slot_data and progress_checked_counts already
-    -- being fully rebuilt above.
-    update_all_progress_displays()
+    -- Full resync of completion state (sections checked, item stages, progress
+    -- counters) against Archipelago.CheckedLocations - see sync_all_checked_state's own
+    -- docstring. Must run after cached_slot_data is set above (progress overlays need
+    -- it) and after cup_bootstrap is marked (an already-checked bootstrap cup's Win
+    -- section needs cup_unlocked already reflecting it for its own "!" overlay to clear
+    -- correctly). AddItemHandler's own replay-on-connect already covers Character/Kart
+    -- items and received Cup unlock items (AP replays items_received automatically) -
+    -- this covers the LOCATION side, which nothing else replays. Always runs
+    -- unconditionally (same_seed or not) - it's already a full idempotent rebuild from
+    -- the guaranteed CheckedLocations snapshot, so it has none of the fragility the
+    -- same_seed guard above exists for.
+    sync_all_checked_state()
 end
 
 Archipelago:AddItemHandler("MKDS Item Tracker", onItemReceived)
