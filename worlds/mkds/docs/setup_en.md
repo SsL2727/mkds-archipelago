@@ -94,8 +94,8 @@ you use something you haven't earned yet.
 Mario Kart DS has no internal flag governing its baseline content (the 8 starter
 characters, their default karts, and 4 of the 8 cups are always available in vanilla,
 with nothing for this world to restrict), and no way to patch that at the binary level
-has been found despite extensive investigation (see `NOTES_ARCHIVE.md` in the source
-repository). Rather than leave that content unenforced, this world takes a different
+has been found despite extensive investigation. Rather than leave that content unenforced,
+this world takes a different
 approach: **everything is selectable, but a check only sends if the character and kart
 you actually raced with were legitimately received from the multiworld first.** If
 Randomize Karts is on, that applies per-kart, the same way it applies per-character: one

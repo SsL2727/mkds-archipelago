@@ -8,9 +8,7 @@ in its comment). This file covers what those two don't: architecture context, de
 decisions worth remembering, and methodology traps to avoid repeating.
 
 This is a condensed, actively-maintained reference, not a session log - superseded findings
-and resolved incidents have been cut. For the full chronological development history
-(including abandoned mechanisms and the complete investigation trail), see
-[`NOTES_ARCHIVE.md`](NOTES_ARCHIVE.md).
+and resolved incidents have been cut.
 
 ## Data sources and target ROM
 
@@ -44,18 +42,17 @@ and resolved incidents have been cut. For the full chronological development his
 - Core calls: `bizhawk.read(ctx, [(address, length, domain)])`, `bizhawk.write`,
   `guarded_read`/`guarded_write` (guards against the target changing between read and write).
   A world's client subclasses `BizHawkClient`, implements `validate_rom`/`game_watcher`.
-- `reference/ram_probe/probe.lua` is a standalone investigation tool (not shipped) - watches
-  trigger files and performs reads/writes/scans/hardware-watchpoint registration on command,
-  driven externally rather than clicked through by hand. See its own header comment for the
-  full command reference (`READAT`, `FINDBYTES`, `SCANSTART`/`SCANDIFF`,
+- A standalone BizHawk Lua investigation tool (not shipped in this repo) was used for live
+  RAM investigation during development - watching trigger files and performing reads/
+  writes/scans/hardware-watchpoint registration on command, driven externally rather than
+  clicked through by hand (`READAT`, `FINDBYTES`, `SCANSTART`/`SCANDIFF`,
   `NARROWSTART`/`NARROWTOGGLE`/`NARROWDUMP`, `WATCHREAD`/`WATCHWRITE`/`WATCHEXEC`/`WATCHDUMP`/
   `WATCHCLEAR`, `PRESS`/`TOUCH`/`WAIT`/`REBOOT`/`SCREENSHOT`).
-- `reference/asm_tools/` is a second, BizHawk-independent toolkit (pure Python, reads the ROM
-  file directly) for static analysis: BLZ/LZ-Overlay decompression (`mkds_disasm.py`, a
-  careful port of `Barubary/dsdecmp`'s reference implementation - the ARM9 binary and every
-  overlay are compressed this way), NDS overlay-table/FAT parsing, resilient ARM/THUMB
-  disassembly via `capstone`, and literal-pool cross-referencing (`find_literal_refs.py` -
-  finds what code loads a given address as a PC-relative constant).
+- A second, BizHawk-independent Python toolkit (also not shipped) handled static analysis
+  directly against the ROM file: BLZ/LZ-Overlay decompression (a port of `Barubary/dsdecmp`'s
+  reference implementation - the ARM9 binary and every overlay are compressed this way), NDS
+  overlay-table/FAT parsing, resilient ARM/THUMB disassembly via `capstone`, and literal-pool
+  cross-referencing (finding what code loads a given address as a PC-relative constant).
 
 ## Design decisions worth remembering
 
@@ -412,6 +409,652 @@ Verified (all four): unit tests (58/58, dev copy and repackaged `.apworld`), a r
 the user as of this note - flagging honestly, especially given bug 2's fix is explicitly
 a partial mitigation, not a proven resolution.
 
+**Mission bug 2 (`win_seen` latch) confirmed still broken, root-caused further, and
+FIFTH bug fixed 2026-08-08** - the FOURTH fix above (0.15.0) did not resolve it; the
+user reported "when clearing mission 7-9 no check sent" (the same Wiggler boss mission
+that previously false-fired ON ENTRY, per the THIRD bug's own report). Root cause:
+FOURTH only addressed dedup state leaking ACROSS different (ptr, level, stage) keys - it
+did nothing for a false positive WITHIN a single fresh instance, which boss missions
+still show. The old `mkds_mission_win_seen` latch, once set by that early false
+trigger, only ever cleared by observing the counter read 0 again - fine for regular
+missions (0 throughout ordinary gameplay), but if a boss mission's counter stays nonzero
+for the rest of the encounter after that first false blip (plausible, never confirmed
+live), `win_seen` latches True once and never unlatches, permanently blocking the real
+completion's send for that instance - explaining exactly "sent on entry, then silent on
+the actual clear." Fixed by removing the `win_seen` latch entirely, replaced with a
+direct `location_data.code not in ctx.checked_locations` check immediately before
+sending - if not already checked, attempt the send regardless of how many times `won`
+has already read True for this instance. A location already genuinely checked gets a
+harmless redundant `LocationChecks` message at worst (the protocol documents duplicates
+as a no-op). This can never again *permanently* block a real completion behind a stuck
+local flag, which is the guarantee that actually matters - the zero-streak confirmation
+heuristic (still just a guess at what distinguishes a real win from other transient
+nonzero states) is unchanged and still governs WHEN a send is attempted, just no longer
+whether a LATER attempt remains possible. Verified: unit tests (70/70 - 12 new, see
+below), relocate-and-reload check, `world_version` `0.16.0`. Not yet re-confirmed live.
+
+**Goal now forces the matching Randomize option on, instead of erroring, 2026-08-08**
+(direct user request: "make it so that if missions or time trials are selected as a
+goal, randomization is forced"). `MKDSOptions.validate()` used to `raise OptionError`
+when a goal needed Mission Mode/Time Trial but the matching `randomize_*` option was
+off - now it sets `.value = 1` on the relevant option(s) instead, using the exact same
+"does this goal actually use this category" condition `rules.choose_goal_required_
+missions`/`_time_trials` already use (so it can never force a category the goal doesn't
+use). This also fixes a real latent bug the old error-based check had: with UNMODIFIED
+DEFAULT options (`required_time_trial_count` defaults to 8, `required_mission_count` to
+20, both nonzero, while `randomize_time_trial`/`randomize_mission_mode` default to off),
+the old blanket "count is set but category is off" checks would raise an `OptionError`
+even when the selected goal (`cups_count` is the default) doesn't use those counts at
+all - i.e. the world's own untouched defaults could never actually generate. Removed
+those two blanket checks entirely; the remaining checks (count-too-low for a goal that
+needs it, combination goal with no category selected at all) still hard-error, since
+there's no sensible value to auto-pick for those. Added 3 new tests (`TestGoalForcesMission
+Randomization`/`TestGoalForcesTimeTrialRandomization`/`TestGoalCombinationForcesBoth
+Randomization`) asserting the option ends up forced on and the category is genuinely
+active (non-empty required list), not just silently accepted.
+
+**RACE_MODE_TIME_TRIAL resolved via mkds-re headers, 2026-08-08/09, plus a real user-
+authored validation layer merged in.** The user independently added a
+`RACE_MODE_TIME_TRIAL = None` fail-safe placeholder (deliberately blocking all Time
+Trial checks until resolved) to close a real hole in `_check_time_trial_result`'s
+by-elimination detection: a solo 0-CPU VS race produces the identical race-end signature
+Time Trial does. Resolved by checking `reference/mkds-re/re-export/include/mkds-eu-
+types.h` directly (this project's established first move for exactly this situation,
+already the source for `CharacterId`/`KartId`/`CupResult`/`DriverStatus_Flags`) - found
+`enum RaceMode` immediately: `RaceMode_TimeAttack = 1` ("TimeAttack" is MKDS's internal
+name for what the western localization calls "Time Trial"). Corroborated by direct
+structural adjacency, not just a header lookup in isolation: `struct RaceConfig` (same
+header) lays out `internal_course_id` (0x0), `cup_idx` (0x4), then `race_mode` (0x8) -
+the first two are already independently live-confirmed elsewhere in this file, and
+`race_mode` sits immediately after them at the exact offset already in use
+(`RACECONFIG_OFFSET_RACE_MODE`). `RaceMode_MissionRun = 4` was a bonus find from the
+same enum - applied to `_check_mission_result`'s own in-Mission-Mode gate too (now
+requires `race_mode == RACE_MODE_MISSION_RUN` in addition to the existing level/stage
+range check, strictly more conservative, never less).
+
+Separately, the user built a genuinely new validation layer on top of an earlier
+delivery (0.15.0, before this session's mission-latch fix) that hadn't yet been merged
+back in: `_check_cup_result` now ALSO cross-checks that the 4 races immediately
+preceding a cup ceremony were actually that cup's own 4 tracks, via a new rolling
+`ctx.mkds_recent_race_tracks` history (`_check_race_result` appends to it on every
+genuine race finish) compared as a multiset against `locations.TRACKS_BY_CUP[cup_name]`.
+Directly motivated by the earlier `TROPHYRESULT_OFFSET_CUP_IDX` bug (a field that looked
+confirmed but always read 0) - `RACECONFIG_OFFSET_CUP_IDX`, its replacement, has itself
+only been confirmed by one similar user report, so this is a second, independently-
+detected signal to cross-check against. The user's own implementation used a hand-
+maintained local `CUP_TRACKS` dict for this (explicitly flagging it as a temporary
+stand-in for `locations.TRACKS_BY_CUP`, which their working context didn't have access
+to) - verified byte-for-byte identical to the real `TRACKS_BY_CUP` before merging, then
+replaced with a direct import of it, removing the duplicate-copy drift risk entirely
+rather than keeping a second hand-maintained table.
+
+Merge required reconciling two independently-evolved branches of the same file (the
+user's changes were layered on 0.15.0, this session's own work had continued to 0.16.0's
+mission-latch fix and today's RaceMode confirmation) - verified: unit tests (70/70, dev
+copy and repackaged `.apworld`), a real 2-player `Generate.py` sweep, and a relocate-and-
+reload check confirming `world_version` `0.18.0` loads correctly from the zip. Per
+explicit user direction this round, only the apworld was rebuilt/delivered - the
+PopTracker pack was untouched (nothing in this batch touches `mkds-poptracker/`).
+
+**2026-08-11: active/required split, two real client.py bugs, PopTracker "!" overlay +
+Grand Prix grid rearrange.** A large batch, six real changes:
+
+1. **RandomizeCups added** (`options.py`) - Cups previously had no on/off switch of their
+   own (always active whenever the Goal used them); now mirrors RandomizeTimeTrial/
+   RandomizeMissionMode exactly, including the same "Goal forces it on when needed"
+   auto-correction in `MKDSOptions.validate`.
+2. **Active/required split** (`rules.py`'s biggest architectural change since the
+   2026-08-06 redesigns): per direct user direction ("if cups, time trials, or missions
+   are on but not required for the goal, they are still randomized and send checks...
+   modes can be on and randomized without counting towards the goal"). Previously
+   `choose_goal_required_cups/_time_trials/_missions` answered "is this category active"
+   and "how much does it count for the goal" together - a category could only ever be
+   active if the Goal happened to use it. Split into `choose_active_cups/_time_trials/
+   _missions` (purely each category's own Randomize option) and `choose_goal_cup_win_
+   target/_time_trial_win_target/_mission_win_target` (purely the Goal + required_*_
+   count). `world.required_cups_in_order`/etc. renamed to `active_cups_in_order`/etc.
+   throughout `rules.py`/`__init__.py`/`client.py`/`test/__init__.py` (and the matching
+   slot_data keys) - every ACCESS RULE / item-pool / required_locations consumer reads
+   the active list; only `completion_condition` (rules.py) and `_check_goal_complete`
+   (client.py) additionally gate on the win-count being > 0. New tests
+   (`TestCupsActiveButNotRequiredForGoal`, `TestCupsWithSharedActiveButRequiredMissions`,
+   `TestGoalForcesCupRandomization`) exercise the new decoupled configuration directly.
+3. **REAL BUG FIXED: "After clearing Mushroom Cup, no checks sent"** - a regression from
+   the 2026-08-09 `TRACKS_BY_CUP` cross-validation. `_check_race_result`'s per-race dedup
+   (`mkds_race_check_sent`, reset only when `race_status_ptr` itself changed) assumed
+   each of a cup's 4 races gets a freshly-reallocated `RaceStatus` - never actually
+   confirmed, and evidently false: `g_GlobalMV` plausibly stays the SAME allocation
+   across all 4 races of one Grand Prix attempt. Race 1 finishing set the dedup flag,
+   silently skipping races 2-4 for the rest of the cup - never recorded into
+   `ctx.mkds_recent_race_tracks`, so the new 4-track Counter validation could never
+   match, permanently blocking every cup's Win/Silver/Bronze checks. This was also a
+   PRE-EXISTING, previously-invisible bug (races 2-4 never sent their own placement
+   checks either) that the new validation merely exposed. Fixed by keying "already
+   processed this race" on `(race_status_ptr, course_id)` together instead of the
+   pointer alone - each of a cup's 4 races necessarily has a distinct `course_id`, so a
+   genuinely new race is recognized by its own identity regardless of whether the
+   pointer changed. Not yet live-confirmed - flagged for the next playtest.
+4. **SIXTH REAL BUG FIXED: all seven boss missions (Level N Mission 9) still send their
+   check on entry, not on clear.** User-supplied debug log showed the zero-streak
+   confirmation threshold satisfied almost immediately on entering a boss mission (a
+   genuine zero reading right at entry), followed almost immediately by a false nonzero
+   blip - apparently from the boss encounter's own intro/setup, well before the fight is
+   won. This means the existing "confirmed zero, then trust the next nonzero" heuristic
+   is fundamentally the wrong signal for boss missions specifically - no amount of
+   raising the zero-streak threshold fixes it, since the false blip gets trusted the
+   very next poll after however long confirmation took. Fixed with an orthogonal,
+   root-cause-agnostic defense: a minimum elapsed-poll count since entering the mission
+   instance (`mkds_mission_poll_count`, ~10s at the 0.5s default watcher cadence) is now
+   required before ANY `won=True` reading is trusted, independent of the zero-streak
+   bookkeeping - costs no responsiveness for a genuine completion (missions take far
+   longer than that), but filters out an early false blip regardless of its exact cause.
+   Also not yet live-confirmed.
+5. **PopTracker "!" indicator restored, in a new form** - not the old retired "out of
+   logic" mission overlay (which warned about a since-removed character/kart legitimacy
+   gate on missions), but a new concept matching the active/required split: a "!" text
+   overlay on any cup/track/mission that's unlocked-but-not-yet-completed AND whose
+   category is actually goal-required. Time Trial/Missions (items.json progressive
+   items) use the same `:SetOverlay` method the progress counters already rely on
+   (confirmed working). Cups (real PopTracker locations+sections, not items.json
+   entries) use the same API on a `@cup/Win` section object - NOT yet confirmed that
+   `:SetOverlay` is available on that object type, flagged honestly in
+   `autotracking.lua` pending a live test, matching this pack's established practice.
+6. **PopTracker Grand Prix grid rearranged into 2 cup-columns** - per direct user
+   request: left column top-to-bottom Mushroom/Flower/Star/Special, right column
+   Shell/Banana/Leaf/Lightning (each cup's own row holding its 4 tracks), same overall
+   656x336 canvas/position as before (`generate_pack.py`'s `build_gp_track_locations` -
+   `row = cup_idx % 4`, `col = (cup_idx // 4) * 4 + track_idx`, reusing the exact same
+   8-col/4-row bounding grid, not a new layout).
+7. **SEVENTH REAL BUG FIXED: the `/collect` mechanism behind the earlier cross-player
+   goal-completion report, now understood and closed at the root.** Archipelago's
+   server-side `/collect` command (and `collect_mode` `auto`/`auto-enabled`, which runs
+   it automatically the instant ANY player using it goals) marks EVERY location across
+   the WHOLE multiworld holding an item destined for the collecting player as CHECKED -
+   including locations that live in another player's own world, with no connection to
+   that player ever having played them (`MultiServer.py`'s `collect_player` ->
+   `register_location_checks`, confirmed by reading the real source this session). If
+   the fill algorithm ever placed another player's item at, say, this player's own
+   "Mushroom Cup - Win", that OTHER player collecting their remaining items marks it
+   checked in THIS player's `ctx.checked_locations` directly. The existing
+   `mkds_goal_confirmed_locations` defense (2026-08-07) already blocked this WHILE
+   connected (it never re-syncs from `ctx.checked_locations` mid-session) - the real gap
+   was at the SEED itself: `validate_rom` deletes that set on every reconnect, forcing a
+   reseed from `ctx.checked_locations` - a persistent, server-side set that already
+   reflects any `/collect` event from before this connection (a previous session, or
+   even before this player ever connected). Fixed by moving the seed source off
+   `ctx.checked_locations` entirely: `_record_own_check`/`_check_goal_complete` now read
+   and write a small local JSON file (`Utils.cache_path("mkds_confirmed_locations",
+   f"{seed_name}_{slot}.json")`) that ONLY ever gets populated by this exact client's
+   own live RAM-based detection actually firing a send - never by anything server-
+   reported. A `/collect`-derived `checked_locations` entry is now structurally
+   incapable of ever counting toward this player's goal, however it got there.
+   Disclosed tradeoff: genuine progress made through some OTHER means (a different
+   client, or this cache file lost/moved) also won't be recognized - accepted
+   deliberately, since "only count what this client personally detected" is exactly
+   what closes the hole. Smoke-tested directly (no live BizHawk needed for this one -
+   a fake-context harness confirmed: persists across a simulated restart, isolates
+   correctly per seed+slot, and fails safe to an empty set when the handshake hasn't
+   completed yet or the cache file is missing/corrupt).
+
+Verified: unit tests (82/82, both dev copy and repackaged `.apworld`), three real
+`Generate.py` runs (including a dedicated config exercising Cups+Time Trial active-but-
+not-required alongside Mission Mode required), a direct smoke test of the new local
+persistence helpers, a relocate-and-reload check confirming `world_version` `0.20.0`
+loads correctly from the zip, and a JSON-validity/generate_pack.py self-review for the
+PopTracker pack (`package_version` bumped to `0.14.0`) - no live BizHawk or PopTracker
+install available in this environment, so items 3-6 (the two client.py detection bugs and
+the two PopTracker display changes) are implemented and self-reviewed but NOT
+live-confirmed; please report back after testing. Item 7 (the `/collect` defense) is
+smoke-tested at the persistence-logic level but its interaction with a real live
+BizHawk/server connection is likewise unconfirmed.
+
+**2026-08-11 (same day, follow-up): first live debug report against 0.20.0 - two real
+findings, one bug in each direction.** User report: "No checks sent after winning a
+race, cup, mission or time trial", with debug output.
+
+1. **NOT a bug - a version mismatch, now fixed with backward compatibility.** The
+   race/cup lines showed `active_cups=[]`/`is_active=False` despite the player's own
+   YAML (`mkds_0.18.yaml`) explicitly setting `randomize_cups: true` and the player
+   having genuinely just won Lightning Cup (confirmed by the cup-result debug line
+   itself). The YAML's own filename gave it away: this seed was generated with the
+   OLDER 0.18.0 apworld, before today's active/required rename
+   (`required_cups_in_order` -> `active_cups_in_order`, etc.) - the seed's slot_data
+   still has the OLD key names baked in, and today's client.py was only ever looking
+   for the NEW ones, so every `.get("active_cups_in_order", [])` silently fell through
+   to its empty-list default. (Time Trial showed the identical symptom, just silently -
+   `_check_time_trial_result` returns before logging anything when its active list is
+   empty.) Fixed with a `_get_active_list` helper that reads the new key and falls back
+   to the old one if absent - semantically exact, not an approximation, since pre-split
+   the old key already meant exactly "this category is active" (see rules.py's module
+   docstring's very first 2026-08-06 note - active/required didn't exist as separate
+   concepts yet at that point in the project's history). Lets a client running today's
+   code keep working against an already-generated older seed without forcing a
+   regeneration (which would cost the player their in-progress run).
+2. **REAL BUG in _check_mission_result, now fixed for real this time.** The mission
+   line - `level=2, stage=9, win_delay_value=121, won=True, zero_streak=0,
+   zero_confirmed=False, poll_count=67 (min=20)`, a Level 2 Mission 9 (Eyerok)
+   completion - directly disproved the SIXTH fix's own working theory. 67 polls
+   (~33+s, well past the SIXTH fix's 20-poll minimum) with zero_confirmed never once
+   reaching True, on a genuine win: the counter apparently doesn't reliably sustain 3
+   CONSECUTIVE zero polls at any point during a boss fight, not just briefly near
+   entry as previously assumed - meaning the FIFTH bug's "confirm zero, then trust the
+   next nonzero" precondition could permanently block a real completion instead of
+   merely firing early, which is worse than the original bug. Replaced the zero-confirm
+   mechanism entirely (not layered further, mirroring the FIFTH fix's own "remove, don't
+   patch" reasoning) with a sustained-WON-streak requirement instead
+   (`mkds_mission_won_streak`, 3 consecutive `won=True` polls) - symmetric idea, the
+   opposite transition, still catches a brief entry-time false blip without ever
+   depending on the counter reading a clean 0 first. The SIXTH fix's poll-count-since-
+   entry minimum is kept as an independent second defense. Also started logging
+   `RACESTATUS_OFFSET_MISSION_RESULT` (observe-only, never read anywhere in this file
+   before) alongside the existing fields, so a future report can finally reveal whether
+   it's a cleaner alternative signal.
+
+Rebuilt and delivered as `world_version` `0.21.0` - verified: unit tests (82/82),
+a direct smoke test of `_get_active_list` (5 cases: new-key seed, old-key-only seed,
+neither present, new key present-but-legitimately-empty must NOT fall back, and
+slot_data itself None), a real `Generate.py` run, and a relocate-and-reload check. Both
+fixes are logic-level verified but not yet re-confirmed live against the player's
+actual game - please report back, especially whether Mission Mode completions now send
+correctly and whether Cups/Time Trial now correctly show as active against the
+existing `mkds_0.18.yaml`-generated seed.
+
+**2026-08-12: PopTracker item art pass.** Two direct user requests, both in
+`mkds-poptracker/`:
+1. Time Trial/Mission items.json entries went from 3 stages back to 2 - removed the
+   `"img_mods": ["grey"]` locked-appearance override entirely (per direct user
+   direction: PopTracker already defaults a progressive item's first stage to a locked
+   look without it). `_progressive_item_3stage` -> `_progressive_item_2stage` in
+   generate_pack.py; `autotracking.lua` gained a `progressive_unlocked` Lua table
+   (mirrors the existing `cup_unlocked` one) to keep tracking "has the unlock item been
+   received" for the "!" overlay's own logic, now that the visual stage alone no longer
+   distinguishes it - see that file's own 2026-08-11 second-pass docstring entry for
+   the full account.
+2. Replaced the three small progress-counter icons ("Cups Progress"/"Time Trial
+   Progress"/"Missions Progress" - previously just borrowing TRACKS[0]/MISSIONS[0]'s own
+   art as a placeholder) with three user-supplied real MKDS renders/screenshot, dropped
+   in `MKDS Images/` (`trophy.jpeg`, `time_trial.png`, `Mission.jpg`). No image-editing
+   tool available in this environment, so background removal was done directly with
+   PIL/numpy: trophy.jpeg's grey studio backdrop via a gradient-tolerant flood fill
+   seeded from the image border (per-step color tolerance, not a single global
+   threshold - needed since the backdrop is a smooth vignette, not one flat color, and a
+   naive threshold would also cut into the trophy's own black/white checkered body);
+   time_trial.png's solid black backdrop via a sharp brightness threshold with a small
+   anti-aliasing ramp (an earlier attempt using raw brightness-as-alpha incorrectly made
+   the pale wings/watch-face partially transparent too - fixed by thresholding instead
+   of a proportional mapping). Mission.jpg was cropped down to just the "M" glyph
+   (background kept, not asked to be removed). All three normalized to a shared 128x128
+   canvas (aspect-preserved, transparently padded) and saved into `images/items/`
+   (overwrote the old placeholder `MKDS_Mushroom_Cup_Gold_Trophy.png`, added
+   `MKDS_Time_Trial_Progress_Icon.png`/`MKDS_Mission_Progress_Icon.png`). The cropping/
+   background-removal script itself was a one-off, not added to generate_pack.py's own
+   regenerable pipeline, since these are hand-placed source images rather than anything
+   derived from worlds.mkds's own data.
+
+Rebuilt and delivered as `package_version` `0.16.0` - verified: JSON validity, visual
+inspection of each cutout composited against a checker background (confirms transparency
+is real, not just an unrendered alpha channel), and items.json correctly pointing at the
+three new files. No live PopTracker install available to confirm the 2-stage/
+progressive_unlocked rework renders as intended - flagged the same way as every other
+unconfirmed-live change in this pack.
+
+**2026-08-12: live-test report on the 2-stage rework, a real cup-check bug, and 2nd/3rd
+cup checks restored.** Two direct user findings against `world_version 0.21.0`/
+`package_version 0.16.0`:
+
+1. **Confirmed wrong: PopTracker does NOT default a progressive item's first stage to a
+   locked look.** "Time trials and missions aren't updating, they only update after
+   clearing a mission so the tracker goes from locked to cleared" - stage 0 rendered
+   identically whether the unlock item had been received or not, so the previous day's
+   2-stage simplification (removing `"img_mods": ["grey"]`) genuinely broke the
+   unlocked-state feedback it was meant to keep working via an assumed PopTracker
+   default. Reverted to the confirmed-working 3-stage design (`_progressive_item_
+   3stage`, `img_mods: ["grey"]` on stage 0) - the SAME design a much earlier live test
+   this session had already confirmed correct ("You had the working before"). The "!"
+   indicator's `progressive_unlocked` Lua table (added specifically to compensate for
+   the 2-stage design's lost distinction) is gone again - `update_needed_overlay` is
+   back to checking `CurrentStage == 1` directly, same as before that detour.
+
+   **Recovery note**: `mkds-poptracker/generate_pack.py` had gone missing from disk
+   again by the time this revert started (same "accidentally lost" failure mode as the
+   2026-08-07 incident this file's own docstring already documents - root cause still
+   not identified, not caused by anything run this session). Recovered via `git checkout
+   HEAD -- mkds-poptracker/generate_pack.py` (a real committed baseline existed, just
+   predating this session's edits) and re-applied the three changes that baseline was
+   missing on top of it: the Grand Prix grid cup-column rearrangement, the
+   `PROGRESSIVE_ITEM_CATEGORY` table, and the three new progress-icon image paths -
+   verified afterward that all three survived by re-running `generate_pack.py` and
+   spot-checking its output.
+
+2. **REAL BUG FIXED, "no checks were sent for clearing a cup":** found via code review
+   (no debug log was provided this round) - `_check_race_result`'s `(race_status_ptr,
+   course_id)` dedup key (2026-08-11's fix for races 2-4 of a cup being skipped) never
+   cleared once set, so RETRYING the same track within one cup attempt would silently
+   be skipped on the second finish - it would read as the exact same key as the first,
+   already-processed attempt. Fixed by clearing the key whenever the game is not
+   currently showing a genuinely-finished Grand Prix race (mirrors how every earlier
+   per-race/per-mission dedup in this file already resets on a state transition, not
+   just on identity).
+
+3. **Cumulative Bronze/Silver/Gold cup checks restored**, per direct user request ("I
+   also want to implement the checks for finishing 2nd, and 3rd in a cup"): reverted
+   `_check_cup_result`'s Gold-only send condition (added 2026-08-06 as an unverified
+   workaround for a "zero checks on a Bronze finish" report that was never actually
+   root-caused) back to the original cumulative shape - Bronze-or-better sends
+   `"{cup} - Bronze"`, Silver-or-better ALSO sends `"{cup} - Silver"`, Gold ALSO sends
+   `"{cup} - Win"`. No new memory research needed - `CUP_RESULT_GOLD/SILVER/BRONZE/LOST`
+   (rom_addresses.py) were already defined and already being read; only the send
+   condition itself changed. Every other cup-related bug found and fixed since the
+   original Gold-only workaround shipped (the cup_idx misread, the ceremony dedup
+   keying, the 2026-08-09/2026-08-12 track-history validation and its own dedup fix
+   above) makes the original "zero checks" report very plausibly explained by one of
+   those, not by cumulative sending itself - offered as the reasoning for restoring it
+   now rather than continuing to avoid a likely-already-fixed class of bug.
+
+Rebuilt and delivered as `world_version` `0.22.0` / `package_version` `0.17.0` -
+verified: unit tests (82/82), a real `Generate.py` run, a relocate-and-reload check, and
+(for the PopTracker side) JSON validity plus confirming the GP grid rearrangement and
+progress-icon wiring both survived the generate_pack.py recovery. Not yet re-confirmed
+live - please report back on all three.
+
+**2026-08-12 (same day, follow-up): 2-stage design restored, this time deliberately and
+permanently.** The player supplied their own edited `items/items.json` (from their live
+PopTracker install at `G:\Archipelago\poptracker\packs\mkds-poptracker\`) with the
+locked/grey stage removed from every Time Trial/Mission progressive item, described it
+as "the correct" file, and - after being asked directly, since this exact design had
+just been reverted for reasons that seemed to still apply - confirmed both that this was
+intentional ("removed the locked state") and that the exact format should be kept going
+forward, not re-reverted. Re-applied the second pass's 2-stage design one more time:
+`_progressive_item_2stage` (generate_pack.py), `progressive_unlocked` Lua table
+(autotracking.lua) standing in for the lost CurrentStage distinction so the "!" overlay
+still works. Verified the regenerated `items/items.json` is structurally identical
+(order-sensitive equality check via `json.load`, all 146 entries) to the player's own
+supplied file - not just "looks similar", an exact match. This time flagged explicitly
+in-code as a deliberate, direct-user-confirmed choice, not to be silently reverted again
+without being asked.
+
+**`generate_pack.py` went missing from disk a THIRD time** during this same follow-up,
+before any of the above edits could be reapplied - same unexplained failure mode as the
+2026-08-07 and earlier-today incidents, still not caused by anything run in this
+session (no `rm`/`git rm`/similar was ever issued against it). Recovered the same way as
+before (`git checkout HEAD --`) and reapplied all FOUR cumulative changes this file now
+carries (GP grid rearrangement, PROGRESSIVE_ITEM_CATEGORY table, the three progress-icon
+image paths, and now 2-stage items) - verified each survived via the same techniques as
+before (regenerate + inspect output). Given this has now happened three times in one
+session with no self-inflicted cause identified, this is worth the user's own attention -
+something outside this session (an editor, sync tool, antivirus, or similar watching/
+touching this specific file on their machine) may be responsible; recommend committing
+the working tree once satisfied with the current state, since a committed version is
+what made every recovery possible so far.
+
+Rebuilt and delivered as `package_version` `0.18.0` (apworld unchanged this round, still
+`world_version` `0.22.0`) - verified: JSON validity and the structural items.json
+equality check above. Not yet re-confirmed live in PopTracker itself (the player's own
+edit was presumably tested locally before being shared, but the RE-generated file --
+byte-for-byte equivalent in content, though not necessarily identical whitespace -- has
+not been separately re-tested by them yet).
+
+**2026-08-12 (later the same day): cup checks STILL not sending after every prior fix -
+root cause finally found by checking mkds-re directly, per direct user direction ("look
+through the data mine").** `GLOBAL_TROPHY_RESULT_POINTER_ADDRESS` (0x0217B200) - the
+address `_check_cup_result` had relied on since 2026-08-04 for the trophy ceremony's
+player_global_rank (and, briefly, its cup_idx) - turns out to have **never been a real
+mkds-re symbol**. Searching `reference/mkds-re/re-export/include/mkds-eu.h` for that
+exact address, or anything near it, finds nothing: it falls in an undocumented gap
+between two real confirmed globals, `g_BankEgg1MapObject` (0x0217B164) and
+`g_Shine16MapObject` (0x0217B224), surrounded on every side by `StructMapObject*`
+pointers for unrelated map decoration props (an egg, a cow, a Basabasa, an iron ball, a
+Shine) - nothing resembling cup/trophy data anywhere nearby. The original 2026-08-04
+"live confirmation" (a real Mushroom Cup win, 1st place: cup_idx read 0, player_global_
+rank read 0, both "matching" the screen) is now understood to have been the exact same
+trap that separately and later fooled `TROPHYRESULT_OFFSET_CUP_IDX`'s own confirmation
+(the THIRD cup bug, 2026-08-07) - testing only the one case (cup 0, rank 0) where
+"reading real data" and "reading zeroed/garbage memory" produce identical results. Given
+this, EVERY previous "still no checks" report likely traces back to this one address
+being wrong from the very first delivery - the cumulative-vs-Gold-only question, the
+tracks-history validation, the race-retry dedup fix, all independently real fixes, were
+never going to matter if the underlying pointer itself was never valid to begin with.
+
+Found the real replacement by reading RaceConfig's and RaceStatus's COMPLETE real
+layouts in mkds-re first (confirming neither has any field resembling an overall cup
+result - both are per-race data, not the higher-level "how did the whole 4-race cup
+turn out" concept) before concluding the answer had to live elsewhere. `StructM`
+(mkds-re, 0x60 bytes) does: a 2-player-aware results-screen controller with
+`some_cup_idx`/`gp_rank`/`player_global_rank` at offsets 0x40/0x44/0x48, immediately
+followed by the on-screen message pointers and character/kart unlock-notification state
+for that same screen - exactly the right field cluster for "the trophy ceremony", not a
+coincidental resemblance. Its global pointer, `g_GlobalM`, IS a real confirmed extern
+symbol in mkds-re, at EU `0x02174E20` - and `InstanceStructM`'s own constructor
+signature (taking a heap, a `StructN*`, and an `OamBuffer*`) confirms it's freshly
+heap-allocated per screen instance, the same pattern as the already-trusted
+`RaceConfigManager`/`RaceStatus` pointers.
+
+`_check_cup_result` rewritten to dereference `g_GlobalM` and read cup_idx/player_global_
+rank from `StructM` directly (via new `GLOBAL_M_POINTER_ADDRESS`/`STRUCTM_OFFSET_*`
+constants in rom_addresses.py), replacing the old trophy-pointer read entirely - RaceConfig
+is no longer consulted for cup_idx at all (StructM's own copy is authoritative now,
+being the field actually tied to the displayed result). `GLOBAL_TROPHY_RESULT_POINTER_
+ADDRESS`/`TROPHYRESULT_OFFSET_*` are kept in rom_addresses.py, unused, for historical
+reference - not deleted, matching this project's practice of preserving the record of
+what was tried and why it didn't hold up.
+
+Rebuilt and delivered as `world_version` `0.23.0` - verified: unit tests (82/82), a real
+`Generate.py` run, a relocate-and-reload check. This is a static-analysis-only fix - no
+live BizHawk access in this environment - so unlike most other fixes in this file, there
+was no live memory probe to confirm StructM's fields actually hold the expected values
+at ceremony time before shipping. The evidence (real confirmed symbol, correct field
+names, heap-allocation pattern matching already-trusted pointers, and the OLD address's
+complete absence from mkds-re) is about as strong as static analysis alone can produce,
+but this is flagged as unconfirmed until the next live playtest either way.
+
+**2026-08-12 (later still): the StructM fix above correctly IDENTIFIES cup results (a
+live debug log finally confirmed this - `cup_idx=0, player_rank=2` for a real 3rd-place
+Mushroom Cup finish, matching exactly), but a Bronze finish AND a later Gold (cup-win)
+finish both still sent no check.** The Bronze report's log showed every gate
+(`is_active`/`tracks_match`/`is_run_legitimate`) reading `True` all the way through, then
+just... stopped, right where the send should have logged next. The Gold report's log was
+more telling still: not a single line from `_check_cup_result` appeared that poll, yet
+the very next `_check_goal_complete` call already showed a cup counted done - direct
+evidence a PRIOR poll's processing was cut short partway through, silently.
+
+**FIFTH real cup bug found via code review (no live probe needed for this one - the bug
+is structural, visible from reading the code):** `ctx.mkds_cup_last_processed_result =
+current_result` was committed immediately after reading `cup_result` - BEFORE `cup_name`/
+`active_cups` is even looked up, let alone before `race_config_addr`/character/kart are
+read or the send is attempted. Several more `bizhawk.read()` calls (any of which can
+raise `bizhawk.RequestFailedError` on a transient lag/timeout) happen between that commit
+and the actual `ctx.send_msgs`. `game_watcher`'s own try/except only catches
+`RequestFailedError`, and catching it there aborts the REST of that `game_watcher` call
+too - exactly matching the Gold report's log (no `_check_cup_result` output that poll,
+but `_check_goal_complete` ran fine on a later, unaffected poll). Once
+`mkds_cup_last_processed_result` is set, every SUBSEQUENT poll re-reads the same
+`(cup_idx, player_rank)` pair (the ceremony screen hasn't changed) and immediately
+matches it at the top of the method, returning silently forever - the send is never
+retried. The same "mark done before actually done" trap already found and removed once
+before in this file (`_check_mission_result`'s FIFTH bug, the `win_seen` latch).
+
+Fixed by wrapping everything from just after that commit to the end of the method in a
+try/except: on any exception, `mkds_cup_last_processed_result` resets back to `None` (so
+the next poll retries the whole thing fresh - `mkds_cup_pending_result` is untouched and
+will still match, so the debounce doesn't need to re-confirm) and the exception is logged
+explicitly via `logger.exception` instead of ever silently vanishing. Also added an
+explicit `locations_to_send` log line right before the send loop, so a future report can
+show conclusively whether the list was ever populated, independent of which lines happen
+to make it into whatever the user pastes.
+
+**Separately, per direct user request ("Update the poptracker to look at the actual
+completion for the progress tracker instead of if the check is cleared or not")**:
+`autotracking.lua`'s progress counters (`progress_cups`/`progress_time_trial`/
+`progress_missions`) and section/item completion state used to be driven by an
+INCREMENTAL delta applied inside `onLocationChecked` - trusting that one event's own
+`(location_id, location_name)` payload, correct only if every individual AP event is
+guaranteed to arrive exactly once. Given the ongoing check-sending bugs above, that's not
+a safe assumption. This pack has no live game-memory access (it's `"ap"`-flagged, not a
+memory-reading autotracker), so `Archipelago.CheckedLocations` - the server's own
+authoritative record of what this player has actually completed - is the closest thing to
+"actual completion" it can read. Extracted a new `sync_all_checked_state()` that fully
+recomputes ALL checked-completion state from `Archipelago.CheckedLocations` every time
+it's called (idempotent, self-healing) and switched BOTH `onClear` (which already did a
+version of this at reconnect) and `onLocationChecked` (which now ignores its own event
+payload entirely beyond triggering a resync) to call it. `onItemReceived`/unlock-state
+tracking (`cup_unlocked`/`progressive_unlocked`) is untouched - only the completion side
+changed.
+
+Rebuilt and delivered as `world_version` `0.24.0` / `package_version` `0.19.0` - verified:
+unit tests (82/82) run twice (once from the dev copy, once from a fully-isolated packaged
+apworld - see the note below on a real second discovery-order bug), a real `Generate.py`
+run confirming `Mario Kart DS : v0.24.0` loads from the packaged zip alone, JSON validity
+across the whole poptracker pack, and a manual read-through confirming `autotracking.lua`'s
+function ordering is valid (no Lua interpreter available in this environment to run a real
+syntax check - flagged honestly, matching this file's own established practice).
+
+**A separate, real packaging bug found and fixed while doing this verification, unrelated
+to the game logic above:** `worlds/mkds/archipelago.json` (the manifest `world_version` is
+actually read from) turns out to have never been a persistent tracked file in this
+project - `git log` shows zero history for it, and it isn't `.gitignore`d either, meaning
+every past "relocate-and-reload confirms world_version X" check must have been built by
+some ad hoc, undocumented step that generated it in-memory and wrote it straight into the
+zip, never leaving a copy on disk. Created it for real this time
+(`worlds/mkds/archipelago.json`, with `game`/`world_version`/`authors`/`version`/
+`compatible_version` - the last two are APContainer packaging-scheme fields, not world
+fields, required for a zip-packaged `.apworld` per `docs/apworld specification.md`) so
+future sessions have a single persistent source of truth instead of quietly regenerating
+it from nothing each time. While verifying the packaged apworld loaded in isolation, hit
+a second real discovery bug in the verification METHOD itself (not the world code):
+simply renaming `reference/Archipelago/worlds/mkds` out of the way does NOT stop it from
+being auto-discovered - Archipelago's world loader keys registration off the `game` class
+attribute inside `__init__.py`, not the folder/module name, so a same-content folder
+under any other name still re-registers "Mario Kart DS" and produces a silent "already
+loaded, skipping" for the packaged apworld being tested instead. The relocate-and-reload
+check must move the reference copy fully OUTSIDE `reference/Archipelago/worlds/` (not
+just rename it in place) for the isolation to actually mean anything - corrected and
+reflected in the verification steps above.
+
+**2026-08-12 (later still): a real Special Cup win STILL didn't send a check - and this
+time the debug log pinpointed exactly why.** `recent_tracks=['Peach Gardens', 'Peach
+Gardens', "Bowser's Castle", 'Rainbow Road']` against Special Cup's real roster
+`['Wario Stadium', 'Peach Gardens', "Bowser's Castle", 'Rainbow Road']` - Wario Stadium
+(the cup's actual FIRST track) had been evicted entirely, replaced by a duplicate Peach
+Gardens. **SIXTH real bug, found via code review, no live probe needed - the cause is
+structural and visible directly from the log:** `ctx.mkds_recent_race_tracks` was a
+fixed-size `deque(maxlen=4)` holding the literal last 4 finishes. An ORDINARY mid-cup
+retry (MKDS lets you restart a GP race) produces two real finishes for the same track,
+consuming two of the four slots and evicting the genuinely earliest one - even though the
+player legitimately completed all 4 real tracks. Any retry of any of the 4 tracks broke
+this validation by construction; this was never an edge case, just ordinary play the
+fixed window couldn't tolerate.
+
+Replaced the whole mechanism: `ctx.mkds_current_cup_tracks` (a set, not a fixed window)
+now tracks the DISTINCT tracks raced during the current cup ATTEMPT - a retry is a no-op
+add, never an eviction of something else - reset only when `RACECONFIG_OFFSET_CUP_IDX`
+itself changes (a genuinely different cup; read alongside `course_id` in the same batched
+call `_check_race_result` already made). `_check_cup_result`'s track validation now
+checks `set(expected_tracks) <= ctx.mkds_current_cup_tracks` (plus `ctx.
+mkds_current_cup_idx == cup_idx` as an explicit fail-safe) instead of `Counter`-based
+multiset equality against a 4-item window - simpler too, since a set has no order or
+multiplicity to begin with. `deque` import removed (no longer used anywhere in the file).
+
+Rebuilt and delivered as `world_version` `0.25.0` - verified the same way as `0.24.0`
+above (unit tests 82/82, a real `Generate.py` run, a relocate-and-reload check that
+learned from the previous round's own discovery: this time BOTH the dev copy AND the
+`reference/Archipelago/worlds/mkds` copy were moved fully outside `worlds/` before
+loading, not just renamed in place).
+
+**2026-08-12 (later still): three more reports in one message against `world_version`
+`0.25.0` - two real client-side bugs found, one likely-downstream PopTracker symptom.**
+
+1. **"Mushroom Cup still doesn't send checks for completion, the individual tracks do."**
+   Followed immediately by a direct, unprompted confirmation: **"Mushroom cup in
+   particular has been broken for many versions."** That single sentence is the key -
+   this hasn't been random or intermittent, it's been Mushroom Cup specifically, every
+   time. **EIGHTH real bug (within `_check_cup_result`'s own numbering, SIXTH)**: a
+   garbage/uninitialized `StructM` read is indistinguishable from a genuine `(cup_idx=0,
+   player_rank=0)` reading - Mushroom Cup, 1st place - the EXACT same "reads as zero"
+   trap that has now fooled THREE separate trophy-detection mechanisms in this file
+   (`TROPHYRESULT_OFFSET_CUP_IDX`, `GLOBAL_TROPHY_RESULT_POINTER_ADDRESS`, and now
+   `StructM` too). If a spurious all-zero reading ever gets "confirmed stable" (the
+   2-poll debounce) at ANY point before the player's real first Mushroom Cup Gold finish
+   - during boot, menu navigation, anywhere `g_GlobalM` happens to be a stale non-null
+   pointer over zeroed content (the pointer check here is deliberately not a HEAP_RANGE
+   check, per its own earlier lesson) - it PERMANENTLY consumes the `(0, 0)` slot in
+   `mkds_cup_last_processed_result`, so the real completion later producing that exact
+   same pair is silently treated as already-handled. Every other cup/placement
+   combination isn't all-zero, so this trap is structurally exclusive to Mushroom Cup +
+   1st place - matching "broken for many versions, this cup specifically" exactly. Fixed
+   by requiring `cup_idx` to match `ctx.mkds_current_cup_idx` (a cup `_check_race_result`
+   has actually seen real races for THIS session) BEFORE a StructM reading is even
+   allowed to enter the pending/confirmed debounce pipeline - a spurious reading with no
+   real races behind it yet can never match, so can never consume the slot a later
+   genuine completion needs.
+
+2. **"GMC Luigi's Circuit sent its 3 checks before the race started."** (GCN Luigi
+   Circuit, Shell Cup.) **SEVENTH real bug in `_check_race_result`**: `g_GlobalMV`
+   plausibly stays the SAME persistent RaceStatus allocation across all 4 races of one GP
+   attempt (already established), and its `race_ended`/`place_driver_ids` don't
+   necessarily reset at the exact instant RaceConfig's `course_id` updates to the next
+   track when the player proceeds. A poll landing in that gap catches a stale
+   `race_ended=True` (leftover from the JUST-FINISHED race) together with `course_id`
+   ALREADY showing the next track - `(race_status_ptr, course_id)` looks like a brand
+   new, never-before-seen key, so the stale placement gets sent as if it were a genuine
+   finish on the new track. Fixed with a "seen in progress" gate:
+   `ctx.mkds_race_confirmed_in_progress_key` is updated to the current
+   `(race_status_ptr, course_id)` pair every poll that does NOT look like a genuine
+   finish; a `race_ended=True` reading is now only trusted if its OWN key matches what
+   was last seen not-yet-ended - i.e., this exact track's own race was actually watched
+   in progress before its finish is trusted. `course_id`/`cup_idx` are now read from
+   RaceConfig every poll (not just when `race_ended`) to make this possible.
+
+3. **"Poptracker's completion progress tracker isn't updating. It stayed at 0/8 despite
+   2 cups being completed."** Not a new PopTracker-side change this round - the
+   `sync_all_checked_state()` resync shipped in `package_version 0.19.0` re-reads
+   `Archipelago.CheckedLocations` directly, so it can only ever show what actually landed
+   server-side. Given bugs (1) and (2) above, it's very plausible neither of those "2
+   completed" cups had actually registered a server-side "- Win" check yet (Mushroom Cup
+   specifically never could, per bug 1) - most likely a downstream symptom of the same
+   client-side send failures, not an independent PopTracker bug. Flagged to the user as
+   the working theory, not a confirmed diagnosis - no live PopTracker access in this
+   environment to verify directly; asked them to re-test once a real check is confirmed
+   landing server-side, and to report back if the tracker is STILL stuck at that point.
+
+Rebuilt and delivered as `world_version` `0.26.0` - verified: unit tests (82/82) run
+twice (dev copy and fully-isolated packaged apworld), a real `Generate.py` run against
+the isolated apworld, relocate-and-reload check (both the dev copy AND the
+`reference/Archipelago/worlds/mkds` copy moved fully outside `worlds/`, per the lesson
+from the `0.25.0` round).
+
+**2026-08-12 (later still): a Silver Mushroom Cup finish sent Bronze/Silver checks after
+only 2 of that attempt's 4 races - `world_version 0.26.0`'s own EIGHTH bug fix worked (the
+Gold-place attempt, an earlier report against this same build, sent all 3 checks
+correctly), but a SECOND Mushroom Cup attempt right after it exposed one more real bug.**
+Debug log: `current_cup_tracks=['Cheep Cheep Beach', 'Figure-8 Circuit', "Luigi's
+Mansion", 'Yoshi Falls']` - all 4 real tracks present, `tracks_match=True` - yet the user
+directly reports only having raced 2 of them for THIS attempt.
+
+**NINTH real bug**: `ctx.mkds_current_cup_tracks` (the SIXTH bug fix's own set-based
+track history) only ever resets when `cup_idx` itself CHANGES - but a player re-attempting
+the SAME cup (Mushroom Cup again, right after already winning it Gold) never changes
+cup_idx at all. The set from the FIRST (successful) attempt was never cleared, so by the
+time the SECOND attempt's own 2 real races were added to it, the union already satisfied
+"contains all 4" - two attempts, not one, silently spliced together into what looked like
+a single complete run. The SIXTH bug section's own docstring explicitly called this
+"harmless" ("the set is allowed to also reflect an earlier, already-completed attempt at
+this same cup_idx") - correct for VALUES (a retry never corrupts WHICH tracks got
+recorded) but wrong for TIMING (a ceremony validating against a DIFFERENT, already-
+concluded attempt's tracks is exactly the false positive this whole check exists to
+prevent) - this report is the direct disproof.
+
+Fixed by clearing `ctx.mkds_current_cup_tracks` the moment `tracks_match` confirms a
+ceremony reading genuinely reflects a complete 4-track attempt (and also on a
+`CUP_RESULT_LOST` outcome, which equally concludes an attempt without reaching the
+tracks_match check at all) - so any LATER re-attempt of the same cup starts its own fresh
+count. A snapshot taken before the try block is restored in the except handler alongside
+`mkds_cup_last_processed_result` (the FIFTH bug fix's own rollback), so a transient
+failure mid-processing still leaves the correct historical tracks available for a retry.
+
+Rebuilt and delivered as `world_version` `0.27.0` - verified the same way as the last two
+rounds (unit tests 82/82 twice, a real `Generate.py` run against the isolated packaged
+apworld, full relocate-and-reload check).
+
 ## Check-validity enforcement (replaced the ASM-patch approach)
 
 After the ASM-patch investigation below found no way to suppress vanilla's baseline
@@ -703,8 +1346,8 @@ blow-by-blow if ever needed):
 **Where this leaves it**: the elimination has been thorough enough to be confident the logic
 is *not* a tidy shared table plus a shared check function reachable by any technique tried -
 more likely inline and scattered per-character through a larger population routine, which
-none of the current tooling is well-suited to locate. `reference/asm_tools/` has the full
-reusable pipeline (decompression, overlay extraction, disassembly, literal-pool
-cross-referencing, table search) ready for whoever picks this back up; the concrete
-next-step idea nobody's tried yet is manually, systematically disassembling overlay 1 in
-full rather than continuing to search for known patterns.
+none of the tooling built for this investigation (decompression, overlay extraction,
+disassembly, literal-pool cross-referencing, table search - not shipped in this repo) was
+well-suited to locate it. The concrete next-step idea nobody's tried yet is manually,
+systematically disassembling overlay 1 in full rather than continuing to search for known
+patterns.

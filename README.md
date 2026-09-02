@@ -26,18 +26,6 @@ Download the packaged `.apworld` and a sample player YAML from the
 - [`NOTES.md`](NOTES.md) - condensed, actively-maintained technical reference: architecture
   context, design decisions, and methodology lessons. Start here if you're picking this
   project back up.
-- [`NOTES_ARCHIVE.md`](NOTES_ARCHIVE.md) - the full chronological session-by-session log
-  `NOTES.md` was condensed from, including abandoned mechanisms and superseded findings.
-  Reference only if you need the complete investigation trail behind something in
-  `NOTES.md`.
-- [`reference/asm_tools/`](reference/asm_tools/) - standalone Python tooling for statically
-  analyzing the ROM (BLZ/LZ-Overlay decompression, NDS overlay-table parsing, ARM/THUMB
-  disassembly via `capstone`, literal-pool cross-referencing). No BizHawk dependency - reads
-  the ROM directly.
-- [`reference/ram_probe/probe.lua`](reference/ram_probe/probe.lua) - a BizHawk Lua script
-  for live RAM investigation (reads/writes/scans/hardware watchpoints), driven by a simple
-  file-based trigger protocol so it can be automated externally rather than clicked through
-  by hand.
 - [`mkds-poptracker/`](mkds-poptracker/) - a
   [PopTracker](https://github.com/black-sliver/PopTracker) item tracker pack
   (schema-verified against PopTracker's docs, not yet live-tested - see its own README).
@@ -51,10 +39,10 @@ cup wins, and Mission Mode clears) is implemented and live-verified against real
 
 **Enforcement model**: Mario Kart DS has no internal flag governing its baseline content
 (8 starter characters, their default karts, 4 of the 8 cups), and an extensive ASM-patch
-investigation to restrict it at the binary level found no patch point (see
-`NOTES_ARCHIVE.md`). Rather than leave that unenforced, the world forces everything
-unlocked and moves enforcement to the check-sending side instead: a check only sends if
-the character and kart actually used were legitimately received as items first. See
+investigation to restrict it at the binary level found no patch point. Rather than leave
+that unenforced, the world forces everything unlocked and moves enforcement to the
+check-sending side instead: a check only sends if the character and kart actually used
+were legitimately received as items first. See
 `worlds/mkds/docs/setup_en.md`'s "How enforcement works" section for the player-facing
 explanation.
 
