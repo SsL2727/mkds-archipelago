@@ -32,6 +32,16 @@ class MKDSTestBase(WorldTestBase):
 # always requires collecting EVERY non-bootstrap entry's own unlock item in a category,
 # never just a "count"-sized subset - that's the real, if slightly surprising,
 # consequence of moving off item-counted completion.
+#
+# REDESIGNED AGAIN 2026-08-11 (see rules.py's module docstring's active/required
+# split): world.required_cups_in_order/required_time_trials_in_order/required_missions_
+# in_order (referenced throughout the tests below) are renamed to active_cups_in_order/
+# active_time_trials_in_order/active_missions_in_order - they now mean "this category is
+# part of the AP economy" (driven by its own Randomize option), not "this category is
+# required for the goal" (now a separate required_*_win_count, only nonzero when the
+# selected Goal actually uses that category). Every existing test below still exercises
+# a config where the category IS goal-required, so this is purely a rename for them - see
+# TestCupsActiveButNotRequiredForGoal further down for a test of the new decoupled case.
 
 
 class TestCupsAll(MKDSTestBase):
@@ -43,7 +53,7 @@ class TestCupsAll(MKDSTestBase):
 
     def test_goal(self) -> None:
         self.assertBeatable(False)
-        cup_names = [c for c in self.world.required_cups_in_order if c != self.world.cup_bootstrap]
+        cup_names = [c for c in self.world.active_cups_in_order if c != self.world.cup_bootstrap]
         self.assertEqual(len(cup_names), 7)  # 8 cups total, minus the free bootstrap one
         cups = self.get_items_by_name(cup_names)
         self.collect(cups[:-1])
@@ -66,7 +76,7 @@ class TestCupsCount(MKDSTestBase):
 
     def test_goal(self) -> None:
         self.assertBeatable(False)
-        cup_names = [c for c in self.world.required_cups_in_order if c != self.world.cup_bootstrap]
+        cup_names = [c for c in self.world.active_cups_in_order if c != self.world.cup_bootstrap]
         self.assertEqual(len(cup_names), 7)  # still all 8 cups active, not just 3
         cups = self.get_items_by_name(cup_names)
         self.collect(cups[:-1])
@@ -79,12 +89,12 @@ class TestMissionModeComplete(MKDSTestBase):
     options = {
         "goal": "mission_mode_complete",
         "randomize_mission_mode": True,
-        "required_time_trial_count": 0,  # avoid the "count set but category off" OptionError
+        "required_time_trial_count": 0,  # not used by this goal
     }
 
     def test_goal(self) -> None:
         self.assertBeatable(False)
-        mission_names = [m for m in self.world.required_missions_in_order if m != self.world.mission_bootstrap]
+        mission_names = [m for m in self.world.active_missions_in_order if m != self.world.mission_bootstrap]
         self.assertEqual(len(mission_names), 62)  # 63 missions total, minus the free bootstrap one
         missions = self.get_items_by_name(mission_names)
         self.collect(missions[:-1])
@@ -103,7 +113,7 @@ class TestMissionsCount(MKDSTestBase):
 
     def test_goal(self) -> None:
         self.assertBeatable(False)
-        mission_names = [m for m in self.world.required_missions_in_order if m != self.world.mission_bootstrap]
+        mission_names = [m for m in self.world.active_missions_in_order if m != self.world.mission_bootstrap]
         self.assertEqual(len(mission_names), 62)  # still all 63 missions active, not just 10
         missions = self.get_items_by_name(mission_names)
         self.collect(missions[:-1])
@@ -116,12 +126,12 @@ class TestTimeTrialsAll(MKDSTestBase):
     options = {
         "goal": "time_trials_all",
         "randomize_time_trial": True,
-        "required_mission_count": 0,  # avoid the "count set but category off" OptionError
+        "required_mission_count": 0,  # not used by this goal
     }
 
     def test_goal(self) -> None:
         self.assertBeatable(False)
-        track_names = [t for t in self.world.required_time_trials_in_order if t != self.world.time_trial_bootstrap]
+        track_names = [t for t in self.world.active_time_trials_in_order if t != self.world.time_trial_bootstrap]
         self.assertEqual(len(track_names), 31)  # 32 tracks total, minus the free bootstrap one
         staff_ghosts = self.get_items_by_name(track_names)
         self.collect(staff_ghosts[:-1])
@@ -140,7 +150,7 @@ class TestTimeTrialsCount(MKDSTestBase):
 
     def test_goal(self) -> None:
         self.assertBeatable(False)
-        track_names = [t for t in self.world.required_time_trials_in_order if t != self.world.time_trial_bootstrap]
+        track_names = [t for t in self.world.active_time_trials_in_order if t != self.world.time_trial_bootstrap]
         self.assertEqual(len(track_names), 31)  # still all 32 tracks active, not just 5
         staff_ghosts = self.get_items_by_name(track_names)
         self.collect(staff_ghosts[:-1])
@@ -164,7 +174,7 @@ class TestCupIndividualUnlock(MKDSTestBase):
     def test_individual_unlock(self) -> None:
         bootstrap = self.world.cup_bootstrap
         self.assertIsNotNone(bootstrap)
-        self.assertIn(bootstrap, self.world.required_cups_in_order)
+        self.assertIn(bootstrap, self.world.active_cups_in_order)
 
         for suffix in ("Win", "Silver", "Bronze"):
             self.assertTrue(self.can_reach_location(f"{bootstrap} - {suffix}"))
@@ -172,7 +182,7 @@ class TestCupIndividualUnlock(MKDSTestBase):
             for suffix in ("1st Place", "2nd Place", "3rd Place"):
                 self.assertTrue(self.can_reach_location(f"{track} - {suffix}"))
 
-        other_cups = [cup for cup in self.world.required_cups_in_order if cup != bootstrap]
+        other_cups = [cup for cup in self.world.active_cups_in_order if cup != bootstrap]
         self.assertEqual(len(other_cups), 7)
         cup_a, cup_b = other_cups[0], other_cups[1]
         track_a = TRACKS_BY_CUP[cup_a][0]
@@ -206,7 +216,7 @@ class TestTimeTrialIndividualUnlock(MKDSTestBase):
         self.assertIsNotNone(bootstrap)
         self.assertTrue(self.can_reach_location(f"{bootstrap} - Staff Ghost Beaten"))
 
-        other_tracks = [t for t in self.world.required_time_trials_in_order if t != bootstrap]
+        other_tracks = [t for t in self.world.active_time_trials_in_order if t != bootstrap]
         self.assertEqual(len(other_tracks), 31)
         track_a, track_b = other_tracks[0], other_tracks[1]
         self.assertFalse(self.can_reach_location(f"{track_a} - Staff Ghost Beaten"))
@@ -232,7 +242,7 @@ class TestMissionIndividualUnlock(MKDSTestBase):
         self.assertIsNotNone(bootstrap)
         self.assertTrue(self.can_reach_location(f"{bootstrap} - Clear"))
 
-        other_missions = [m for m in self.world.required_missions_in_order if m != bootstrap]
+        other_missions = [m for m in self.world.active_missions_in_order if m != bootstrap]
         self.assertEqual(len(other_missions), 62)
         mission_a, mission_b = other_missions[0], other_missions[1]
         self.assertFalse(self.can_reach_location(f"{mission_a} - Clear"))
@@ -299,7 +309,7 @@ class TestKartsWithThinCategoryTrimming(MKDSTestBase):
         self.assertTrue(self.can_reach_location(f"{bootstrap} - Clear"))
 
         self.assertBeatable(False)
-        mission_names = [m for m in self.world.required_missions_in_order if m != bootstrap]
+        mission_names = [m for m in self.world.active_missions_in_order if m != bootstrap]
         self.assertEqual(len(mission_names), 62)
         missions = self.get_items_by_name(mission_names)
         self.collect(missions[:-1])
@@ -328,9 +338,9 @@ class TestCombination(MKDSTestBase):
 
     def test_goal(self) -> None:
         self.assertBeatable(False)
-        cup_names = [c for c in self.world.required_cups_in_order if c != self.world.cup_bootstrap]
-        track_names = [t for t in self.world.required_time_trials_in_order if t != self.world.time_trial_bootstrap]
-        mission_names = [m for m in self.world.required_missions_in_order if m != self.world.mission_bootstrap]
+        cup_names = [c for c in self.world.active_cups_in_order if c != self.world.cup_bootstrap]
+        track_names = [t for t in self.world.active_time_trials_in_order if t != self.world.time_trial_bootstrap]
+        mission_names = [m for m in self.world.active_missions_in_order if m != self.world.mission_bootstrap]
         self.assertEqual(len(cup_names), 7)
         self.assertEqual(len(track_names), 31)
         self.assertEqual(len(mission_names), 62)
@@ -362,3 +372,121 @@ class TestCharacterUnlockOrder(MKDSTestBase):
         self.assertEqual(len(character_names), 11)  # 12 characters total, minus the free first one
         characters = self.get_items_by_name(character_names)
         self.assertEqual(len(characters), 11)
+
+
+class TestGoalForcesMissionRandomization(MKDSTestBase):
+    """Goal 'missions_count' needs Mission Mode, but randomize_mission_mode is left at
+    its default (off) here - MKDSOptions.validate should force it on rather than
+    erroring (see that method's own docstring) - real behavior found and fixed
+    2026-08-08, this test guards against a regression back to the old
+    generation-time-error behavior."""
+    options = {
+        "goal": "missions_count",
+        "required_mission_count": 10,
+    }
+
+    def test_randomize_mission_mode_forced_on(self) -> None:
+        self.assertTrue(self.world.options.randomize_mission_mode)
+        mission_names = [m for m in self.world.active_missions_in_order if m != self.world.mission_bootstrap]
+        self.assertEqual(len(mission_names), 62)  # Mission Mode genuinely active, not silently skipped
+
+
+class TestGoalForcesTimeTrialRandomization(MKDSTestBase):
+    """Goal 'time_trials_all' needs Time Trial, but randomize_time_trial is left at its
+    default (off) here - mirrors TestGoalForcesMissionRandomization above."""
+    options = {
+        "goal": "time_trials_all",
+    }
+
+    def test_randomize_time_trial_forced_on(self) -> None:
+        self.assertTrue(self.world.options.randomize_time_trial)
+        track_names = [t for t in self.world.active_time_trials_in_order if t != self.world.time_trial_bootstrap]
+        self.assertEqual(len(track_names), 31)  # Time Trial genuinely active, not silently skipped
+
+
+class TestGoalCombinationForcesBothRandomization(MKDSTestBase):
+    """Goal 'combination' pulls in Time Trial/Mission Mode only via their own
+    required_*_count being set above 0 (see rules.choose_goal_required_time_trials/
+    _missions) - both counts are set here, both randomize_* options are left at their
+    default (off), and both should end up forced on."""
+    options = {
+        "goal": "combination",
+        "required_cup_count": 2,
+        "required_time_trial_count": 3,
+        "required_mission_count": 4,
+    }
+
+    def test_both_forced_on(self) -> None:
+        self.assertTrue(self.world.options.randomize_time_trial)
+        self.assertTrue(self.world.options.randomize_mission_mode)
+
+
+class TestGoalForcesCupRandomization(MKDSTestBase):
+    """Goal 'cups_all' needs Cups, but randomize_cups is left at its default (off) here -
+    MKDSOptions.validate should force it on rather than erroring, mirroring
+    TestGoalForcesMissionRandomization/TestGoalForcesTimeTrialRandomization above, now
+    that Cups has its own Randomize option too (added 2026-08-11 - see options.py's
+    RandomizeCups)."""
+    options = {
+        "goal": "cups_all",
+        "required_time_trial_count": 0,
+        "required_mission_count": 0,
+    }
+
+    def test_randomize_cups_forced_on(self) -> None:
+        self.assertTrue(self.world.options.randomize_cups)
+        cup_names = [c for c in self.world.active_cups_in_order if c != self.world.cup_bootstrap]
+        self.assertEqual(len(cup_names), 7)  # Cups genuinely active, not silently skipped
+
+
+class TestCupsActiveButNotRequiredForGoal(MKDSTestBase):
+    """REDESIGNED 2026-08-11, directly testing the user request this answers: "modes can
+    be on and randomized without counting towards the goal." Randomize Cups is turned on
+    here, but the selected Goal (missions_count) doesn't use Cups at all - Cups should
+    still be fully active (real, checkable locations - see rules.py's choose_active_cups)
+    while required_cup_win_count stays 0, meaning Cups never gate/require anything for
+    completion. Mirrors TestCupsWithSharedActiveButRequiredMissions' shape but the other
+    way around - see that class below for the reverse case."""
+    options = {
+        "goal": "missions_count",
+        "randomize_cups": True,
+        "randomize_mission_mode": True,
+        "required_mission_count": 5,
+        "required_time_trial_count": 0,
+    }
+
+    def test_cups_active_but_not_required(self) -> None:
+        cup_names = [c for c in self.world.active_cups_in_order if c != self.world.cup_bootstrap]
+        self.assertEqual(len(cup_names), 7)  # fully active - same as if a cup Goal had selected them
+        self.assertEqual(self.world.required_cup_win_count, 0)  # but not goal-required
+
+        # Completing every mission - without ever touching a single cup's own unlock
+        # item - is enough to beat the seed; Cups being active never gates completion.
+        self.assertBeatable(False)
+        mission_names = [m for m in self.world.active_missions_in_order if m != self.world.mission_bootstrap]
+        missions = self.get_items_by_name(mission_names)
+        self.collect(missions[:-1])
+        self.assertBeatable(False)
+        self.collect(missions[-1:])
+        self.assertBeatable(True)
+
+
+class TestCupsWithSharedActiveButRequiredMissions(MKDSTestBase):
+    """The reverse of TestCupsActiveButNotRequiredForGoal: Randomize Cups is OFF and the
+    Goal doesn't use Cups either - Cups should be completely absent from the economy
+    (empty active_cups_in_order), same as the pre-2026-08-11 behavior for any category a
+    seed doesn't turn on. Confirms turning Randomize Cups off still means "entirely
+    vanilla, no items, no checks" exactly as options.py's RandomizeCups docstring
+    promises, unaffected by the active/required split."""
+    options = {
+        "goal": "missions_count",
+        "randomize_mission_mode": True,
+        "required_mission_count": 5,
+        "required_time_trial_count": 0,
+    }
+
+    def test_cups_entirely_absent(self) -> None:
+        self.assertFalse(self.world.options.randomize_cups)
+        self.assertEqual(self.world.active_cups_in_order, [])
+        self.assertEqual(self.world.required_cup_win_count, 0)
+        self.assertIsNone(self.world.cup_bootstrap)

@@ -46,11 +46,11 @@ class MKDSWorld(World):
     location_name_to_id = {name: data.code for name, data in location_table.items()}
 
     required_locations: set  # populated by decide_goal_requirements() in generate_early
-    required_cups_in_order: list  # ditto - ALL 8 cups or [], see rules.py's module docstring
-    required_cup_win_count: int  # ditto - how many Cup Trophy needed to satisfy the goal
-    required_time_trials_in_order: list  # ditto - ALL 32 tracks or []
+    active_cups_in_order: list  # ditto - ALL 8 cups if Randomize Cups is on, else [] (see rules.py's module docstring - independent of goal since 2026-08-11)
+    required_cup_win_count: int  # ditto - how many Gold cup wins needed to satisfy the goal (0 if Cups aren't goal-required)
+    active_time_trials_in_order: list  # ditto - ALL 32 tracks if Randomize Time Trial is on, else []
     required_time_trial_win_count: int  # ditto
-    required_missions_in_order: list  # ditto - ALL 63 missions or []
+    active_missions_in_order: list  # ditto - ALL 63 missions if Randomize Mission Mode is on, else []
     required_mission_win_count: int  # ditto
     required_race_tracks: set  # ditto
     character_unlock_order: list  # ditto
@@ -92,17 +92,17 @@ class MKDSWorld(World):
         progression_pool: list[MKDSItem] = []
         progression_pool.extend(
             self.create_item(cup)
-            for cup in self.required_cups_in_order
+            for cup in self.active_cups_in_order
             if cup != self.cup_bootstrap
         )
         progression_pool.extend(
             self.create_item(track)
-            for track in self.required_time_trials_in_order
+            for track in self.active_time_trials_in_order
             if track != self.time_trial_bootstrap
         )
         progression_pool.extend(
             self.create_item(mission)
-            for mission in self.required_missions_in_order
+            for mission in self.active_missions_in_order
             if mission != self.mission_bootstrap
         )
 
@@ -165,14 +165,21 @@ class MKDSWorld(World):
     def fill_slot_data(self) -> dict:
         # REDESIGNED 2026-08-06 (see rules.py's module docstring): cups/tracks/missions
         # are no longer sequentially item-gated, so client.py doesn't need an "unlock
-        # order" for them anymore - required_cups_in_order/required_time_trials_in_order/
-        # required_missions_in_order now just tell it WHICH cups/tracks/missions are part
-        # of the goal at all (empty means that category isn't in play this seed), and the
-        # matching *_win_count tells it how many of that category's REQUIRED locations
-        # need to show up in the live server's checked_locations before calling
-        # CLIENT_GOAL - see client.py's _check_goal_complete (rewritten alongside this
-        # redesign to check real checked locations directly, not a received item count -
-        # see items.py's module docstring for why the item-count approach was removed).
+        # order" for them anymore.
+        #
+        # REDESIGNED AGAIN 2026-08-11 (see rules.py's module docstring's active/required
+        # split): active_cups_in_order/active_time_trials_in_order/active_missions_in_
+        # order now tell client.py WHICH cups/tracks/missions are part of the AP economy
+        # at all (empty means that category isn't randomized this seed) - independent of
+        # whether they're required for the goal. client.py's send-gates (_check_cup_
+        # result/_check_mission_result/_check_time_trial_result) check membership in
+        # these lists before sending ANY check for that category, active-or-not. The
+        # matching *_win_count separately tells client.py's _check_goal_complete how many
+        # of that category's active locations need to show up in
+        # ctx.mkds_goal_confirmed_locations before calling CLIENT_GOAL - a category with
+        # a 0 win_count is active (sends checks) but never gates completion, which is the
+        # whole point of the split (see rules.py's module docstring for the user request
+        # this answers - a category can be "randomized but not required").
         #
         # character_unlock_order/kart_unlock_order: unaffected by today's redesign, still
         # the per-seed randomized order client.py's _is_run_legitimate needs to know which
@@ -188,11 +195,11 @@ class MKDSWorld(World):
         # character_unlock_order/kart_unlock_order are: so a consumer (e.g. PopTracker)
         # doesn't have to re-derive a generation-time random choice from scratch.
         return {
-            "required_cups_in_order": self.required_cups_in_order,
+            "active_cups_in_order": self.active_cups_in_order,
             "required_cup_win_count": self.required_cup_win_count,
-            "required_time_trials_in_order": self.required_time_trials_in_order,
+            "active_time_trials_in_order": self.active_time_trials_in_order,
             "required_time_trial_win_count": self.required_time_trial_win_count,
-            "required_missions_in_order": self.required_missions_in_order,
+            "active_missions_in_order": self.active_missions_in_order,
             "required_mission_win_count": self.required_mission_win_count,
             "required_race_tracks": sorted(self.required_race_tracks),
             "character_unlock_order": self.character_unlock_order,

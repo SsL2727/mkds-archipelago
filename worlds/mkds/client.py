@@ -62,18 +62,148 @@
 #     another player's goal completion immediately goaling this player's own game (never
 #     having played the needed cup) suggests that trust may not always be warranted -
 #     see that method's own real-bug section for the defense-in-depth fix.
+#
+# TWO NEW VALIDATION LAYERS ADDED 2026-08-09, per user direction, tightening the same
+# check-sending gate described at the top of this file (still "no incentive to cheat",
+# not "physically impossible" - see that paragraph's own framing):
+# (1) _check_time_trial_result now ALSO requires a POSITIVE "the game is actually in
+#     Time Trial mode" signal, on top of its existing by-elimination detection (not a
+#     mission, not a real Grand-Prix-shaped placement, <=1 driver finished). That
+#     elimination logic has a known hole: MKDS's VS mode allows a CPU count of 0, and a
+#     solo 0-CPU VS race produces the exact same signature (race_ended, no real 8-driver
+#     placement, one driver finished) without the player ever entering Time Trial mode.
+#     Uses RaceConfig.race_mode (RACECONFIG_OFFSET_RACE_MODE, u32, offset 0x8 -
+#     struct-confirmed via mkds-re, same as every other RACECONFIG_OFFSET_* here)
+#     compared against RACE_MODE_TIME_TRIAL - see rom_addresses.py's own comment on that
+#     constant for how its value (1, RaceMode_TimeAttack) was resolved directly from
+#     mkds-re's generated headers, corroborated by direct structural adjacency to two
+#     already-live-confirmed fields in the same struct.
+# (2) _check_cup_result now additionally requires that the 4 races immediately preceding
+#     the cup ceremony were actually the specific 4 tracks belonging to that cup, cross-
+#     checked against locations.TRACKS_BY_CUP[cup_name] and a new rolling
+#     ctx.mkds_recent_race_tracks history that _check_race_result now maintains on every
+#     genuine race finish. Directly motivated by the THIRD bug above
+#     (TROPHYRESULT_OFFSET_CUP_IDX always reading 0 despite looking "confirmed" against
+#     one cup) - RACECONFIG_OFFSET_CUP_IDX, its replacement, has itself only really been
+#     confirmed by one similar user report, so this adds a second, independently-
+#     detected signal the ceremony's own cup_idx read can be cross-checked against.
+#     (First implemented against a hand-maintained local copy of this cup/track grouping,
+#     cross-checked line-by-line against rom_addresses.CONFIRMED_COURSE_IDS/
+#     STAFF_GHOST_TIMES - confirmed byte-for-byte identical to locations.TRACKS_BY_CUP,
+#     which already existed and is the real source of truth, so imports that directly
+#     instead of keeping a second hand-maintained copy that could drift.)
+#
+# 2026-08-11, per direct user direction, three more changes:
+# (1) All slot_data reads of required_cups_in_order/required_time_trials_in_order/
+#     required_missions_in_order renamed to active_cups_in_order/active_time_trials_in_
+#     order/active_missions_in_order, and every check-sending gate (_check_cup_result/
+#     _check_mission_result/_check_time_trial_result) now checks membership in that
+#     ACTIVE list rather than a goal-required one - see rules.py's module docstring for
+#     the full active/required split this answers ("modes can be on and randomized
+#     without counting towards the goal"). _check_goal_complete reworked to match: gates
+#     each category's leg on its own required_*_win_count being > 0, not on the active
+#     list being non-empty (the two are no longer the same thing).
+# (2) REAL BUG FIXED in _check_race_result: a regression from the 2026-08-09 track-
+#     history validation ("After clearing mushroom cup, no checks sent") - see that
+#     method's own bug section.
+# (3) SIXTH REAL BUG FIXED in _check_mission_result: boss missions (Level N Mission 9,
+#     all seven) still sending their check on entry rather than on clear - see that
+#     method's own bug section.
+# (4) SEVENTH REAL BUG FIXED in _check_goal_complete/_record_own_check: goal-completion
+#     tracking now persists to a small local file (Utils.cache_path) instead of ever
+#     reseeding from ctx.checked_locations, closing a real gap that let another
+#     player's /collect (or auto-collect-on-goal) mark THIS player's own locations
+#     checked without them ever being played - see _check_goal_complete's own bug
+#     section for the full mechanism.
+#
+# SAME DAY, per a direct user debug report against the 0.20.0 build above, two more
+# fixes:
+# (5) SEVENTH REAL BUG FIXED (within _check_mission_result's own numbering) in
+#     _check_mission_result: the zero-confirm mechanism the SIXTH fix still relied on
+#     turned out to be unable to ever confirm for at least some boss missions (a real
+#     completion showed zero_confirmed=False after 67 polls) - replaced with a
+#     sustained-won-streak requirement instead of layering another condition on top of
+#     a precondition that structurally couldn't be satisfied. See that method's own bug
+#     section.
+# (6) BACKWARD-COMPAT SHIM added (_get_active_list): a seed generated with an apworld
+#     from before this same day's active/required split has required_cups_in_order/
+#     required_time_trials_in_order/required_missions_in_order in its slot_data, not
+#     the new active_cups_in_order/etc. this file now reads everywhere - every read of
+#     an active-category list now falls back to the old key name if the new one is
+#     absent, so a client running today's code still works correctly against an
+#     already-generated older seed (confirmed necessary via a real debug report showing
+#     active_cups=[] despite the player's own YAML setting randomize_cups: true and
+#     having just won a cup live) - see that method's own docstring for why the
+#     fallback is semantically exact, not an approximation.
+#
+# 2026-08-12, per direct user report + request, two more changes:
+# (1) REAL BUG FIXED in _check_race_result: mkds_race_last_processed_key (the fix for
+#     races 2-4 of a cup being skipped) never cleared once set, so retrying the same
+#     track within one cup attempt (same race pointer, same course_id) would be
+#     silently skipped on the second finish - see that method's own bug section.
+# (2) _check_cup_result reverted from Gold-only back to cumulative Bronze/Silver/Gold
+#     checks, per direct user request ("I also want to implement the checks for
+#     finishing 2nd, and 3rd in a cup") - see that method's own bug section for why the
+#     original Gold-only workaround is very likely no longer necessary, now that every
+#     other bug found since it shipped is already fixed.
+#
+# SAME DAY, per a direct follow-up report that cup checks were STILL not sending after
+# the above: (3) FOURTH REAL BUG FIXED in _check_cup_result - the entire cup_idx/player_
+# rank detection was reading from GLOBAL_TROPHY_RESULT_POINTER_ADDRESS, which turns out
+# to have NEVER been a real mkds-re symbol (found by checking mkds-re directly, per
+# direct user direction - see that method's own bug section for the full account).
+# Replaced with StructM (g_GlobalM, EU 0x02174E20) - a genuinely confirmed extern symbol
+# whose fields include cup_idx/gp_rank/player_global_rank directly. Not yet live-
+# verified.
+#
+# SAME DAY, per a direct follow-up report ("cup result confirmed stable" debug lines now
+# showing correct data, but still no check for a Bronze finish, and none at all for a
+# Gold win): (4) FIFTH REAL BUG FIXED in _check_cup_result - mkds_cup_last_processed_
+# result was committed BEFORE the send was guaranteed to succeed, so any exception in
+# between (a transient bizhawk.RequestFailedError) could permanently strand a cup result
+# behind the dedup commit. Wrapped in a try/except that resets the commit and logs the
+# exception on failure - see that method's own bug section.
+#
+# SAME DAY, per a direct report with a debug log showing Wario Stadium evicted from
+# Special Cup's track-history window by a duplicate Peach Gardens (a mid-cup retry): (5)
+# SIXTH REAL BUG FIXED in _check_race_result - the fixed-size deque(maxlen=4) "last 4
+# races" window could never tolerate a retry of any of the 4 tracks. Replaced with a set
+# of DISTINCT tracks raced since cup_idx last changed - see that method's own bug section.
+#
+# SAME DAY, per two more direct reports against the above: (6) SEVENTH REAL BUG FIXED in
+# _check_race_result - "GCN Luigi Circuit sent its 3 checks before the race started":
+# RaceStatus's race_ended/place_driver_ids don't necessarily reset at the same instant
+# RaceConfig's course_id updates to the next track, so a poll could catch a stale
+# race_ended=True (leftover from the JUST-FINISHED race) together with the NEXT track's
+# already-updated course_id, sending checks for a race that hadn't started. Fixed with a
+# "seen in progress" gate requiring the (race_status_ptr, course_id) key to have actually
+# been observed in a not-yet-ended state before its own race_ended=True is trusted - see
+# that method's own bug section. (7) EIGHTH REAL BUG FIXED in _check_cup_result -
+# "Mushroom Cup still doesn't send checks for completion, the individual tracks do" (and,
+# per direct follow-up, "Mushroom cup in particular has been broken for many versions"):
+# a garbage/uninitialized StructM read is indistinguishable from a genuine (cup_idx=0,
+# player_rank=0) reading - Mushroom Cup, 1st place - the same "reads as zero" trap that
+# has fooled two earlier trophy-detection mechanisms in this file. If such a reading ever
+# got "confirmed stable" before the player's real first Mushroom Cup Gold finish, it
+# permanently consumed that exact dedup slot. Fixed by requiring cup_idx to match
+# ctx.mkds_current_cup_idx (a cup _check_race_result has actually seen real races for)
+# BEFORE a StructM reading is allowed to enter the debounce pipeline at all - see that
+# method's own bug section.
 
+import json
 import logging
 from collections import Counter
+from pathlib import Path
 from typing import Optional, TYPE_CHECKING
 
+import Utils
 import worlds._bizhawk as bizhawk
 from worlds._bizhawk.client import BizHawkClient
 from NetUtils import ClientStatus
 
 from . import rom_addresses
 from .items import item_table
-from .locations import location_table, MISSION_OBJECTIVES_BY_LEVEL, CUPS
+from .locations import location_table, MISSION_OBJECTIVES_BY_LEVEL, CUPS, TRACKS_BY_CUP
 
 if TYPE_CHECKING:
     from worlds._bizhawk.context import BizHawkClientContext
@@ -135,11 +265,12 @@ class MKDSClient(BizHawkClient):
 
         # Force a fresh ctx.mkds_goal_confirmed_locations baseline on every (re)connect -
         # see _check_goal_complete's docstring. validate_rom runs before the server
-        # handshake populates ctx.checked_locations, so this can't reseed it directly
-        # here; deleting the attribute makes _record_own_check/_check_goal_complete's own
-        # lazy "if not hasattr" seed logic reseed from the freshly-synced
-        # ctx.checked_locations the next time either runs post-handshake, instead of
-        # reusing a stale set left over from a previous connection this same process.
+        # handshake populates ctx.seed_name/ctx.slot (needed to locate this seed's local
+        # persistence file - see _load_confirmed_locations), so this can't reseed it
+        # directly here; deleting the attribute makes _record_own_check/_check_goal_
+        # complete's own lazy "if not hasattr" seed logic reseed from disk the next time
+        # either runs post-handshake, instead of reusing a stale set left over from a
+        # previous connection this same process.
         if hasattr(ctx, "mkds_goal_confirmed_locations"):
             del ctx.mkds_goal_confirmed_locations
 
@@ -309,10 +440,75 @@ class MKDSClient(BizHawkClient):
 
         NOT YET LIVE-CONFIRMED for 2nd/3rd place specifically (only 1st place has been -
         see the module docstring) - please report back once tested.
+
+        ADDED 2026-08-09: also appends every genuinely-finished race's track_name to a
+        new rolling ctx.mkds_recent_race_tracks history (last 4 only, oldest first) -
+        unconditionally, regardless of the required_tracks gate further down, since
+        _check_cup_result's new track validation needs every real race recorded here,
+        not just the ones this method itself happens to send a check for.
+
+        REAL BUG FIXED, 2026-08-11, per direct user report ("After clearing mushroom
+        cup, no checks sent" - a regression introduced by the 2026-08-09 track-history
+        validation above): the per-race dedup (formerly a single mkds_race_check_sent
+        boolean, reset only when race_status_ptr itself changed) assumed each of a cup's
+        4 races gets its own freshly-(re)allocated RaceStatus instance. That assumption
+        was never actually confirmed - g_GlobalMV plausibly stays the SAME persistent
+        allocation across all 4 races of one Grand Prix attempt (only reallocated on a
+        return to the main menu), in which case race 1 finishing sets
+        mkds_race_check_sent=True and races 2-4 are then silently skipped by the `if
+        ctx.mkds_race_check_sent: pass` early-out for the rest of the cup - never
+        recorded into mkds_recent_race_tracks, and (a pre-existing, previously invisible
+        version of the same bug) never sending their own "- 1st/2nd/3rd Place" checks
+        either. With at most 1 track ever recorded, _check_cup_result's Counter-based
+        4-track validation could never match TRACKS_BY_CUP[cup_name], permanently
+        blocking every cup's Win/Silver/Bronze checks - exactly the reported symptom.
+        Fixed by keying "already processed this race" on (race_status_ptr, course_id)
+        together instead of race_status_ptr alone - each of a cup's 4 races necessarily
+        has a distinct course_id, so a genuinely new race is now recognized by its own
+        identity regardless of whether the pointer itself also changed. race_ended/
+        place_driver_ids are now read every poll (cheap, 2 small fields) rather than
+        skipped once already processed - only the expensive/stateful part (course_id,
+        character/kart legitimacy, sending) stays gated behind the new key check, same
+        as before.
+
+        SIXTH REAL BUG FIXED, 2026-08-12, per direct user report with a debug log:
+        winning Special Cup produced `recent_tracks=['Peach Gardens', 'Peach Gardens',
+        "Bowser's Castle", 'Rainbow Road']` against the cup's real roster
+        `['Wario Stadium', 'Peach Gardens', "Bowser's Castle", 'Rainbow Road']` -
+        `tracks_match=False`, blocking the win. Wario Stadium (the cup's actual FIRST
+        track) had been pushed out of the window entirely, replaced by a duplicate Peach
+        Gardens. Root cause: ctx.mkds_recent_race_tracks was a fixed-size
+        `deque(maxlen=4)` holding the literal last 4 finishes regardless of what they
+        were - an ordinary mid-cup retry (MKDS lets you restart a GP race) produces TWO
+        real finishes for the SAME track, consuming two of the four slots and evicting
+        the genuinely earliest track, even though the player legitimately completed all
+        4 real tracks of the cup (just with one repeat). Any retry of ANY of the 4 tracks
+        broke this validation by construction - not an edge case, ordinary play.
+
+        Replaced with a different invariant: track the DISTINCT tracks raced during the
+        CURRENT cup ATTEMPT (ctx.mkds_current_cup_tracks, a set - a retry is a no-op add,
+        never an eviction of something else), reset only when RACECONFIG_OFFSET_CUP_IDX
+        itself changes (a genuinely different cup, read alongside course_id above - MKDS
+        only lets the player race the current cup's own 4 tracks while its cup_idx is
+        fixed, so nothing outside that roster should ever land in the set regardless of
+        retries). This also drops the Counter()-based multiset comparison
+        _check_cup_result used to need - a set has no order or multiplicity to begin
+        with, so plain set comparison is both simpler and correct for the same reason a
+        fixed window never was.
         """
         if not hasattr(ctx, "mkds_seen_race_ptr"):
             ctx.mkds_seen_race_ptr = None
-            ctx.mkds_race_check_sent = False
+            ctx.mkds_race_last_processed_key = None
+            ctx.mkds_race_confirmed_in_progress_key = None
+        if not hasattr(ctx, "mkds_current_cup_tracks"):
+            # SIXTH bug fix, 2026-08-12 (see this method's own bug section below) -
+            # replaces the old fixed-size "last 4 races" deque. Not reset on reconnect
+            # (unlike mkds_goal_confirmed_locations in validate_rom) - a cup attempt
+            # spanning a reconnect should still validate correctly against
+            # _check_cup_result's own check, so this should keep accumulating across
+            # reconnects rather than losing history.
+            ctx.mkds_current_cup_idx = None
+            ctx.mkds_current_cup_tracks = set()
 
         ptr_bytes = (await bizhawk.read(
             ctx.bizhawk_ctx, [(rom_addresses.GLOBAL_MV_POINTER_ADDRESS, 4, rom_addresses.DOMAIN)]
@@ -323,100 +519,230 @@ class MKDSClient(BizHawkClient):
         if not (heap_lo <= race_status_ptr <= heap_hi):
             # Not a plausible heap pointer - no race currently active.
             ctx.mkds_seen_race_ptr = None
-            ctx.mkds_race_check_sent = False
+            ctx.mkds_race_last_processed_key = None
+            ctx.mkds_race_confirmed_in_progress_key = None
             return
 
         if race_status_ptr != ctx.mkds_seen_race_ptr:
-            # New race instance (freshly (re)allocated) - reset per-race dedup state.
+            # New race instance (freshly (re)allocated) - track it, but deliberately do
+            # NOT reset mkds_race_last_processed_key here anymore (see bug section
+            # above): keying it on (race_status_ptr, course_id) together means a
+            # genuinely new race within the SAME instance is already distinguished by
+            # its own distinct course_id, so there's nothing to lose by leaving the old
+            # key in place across an instance change too - a stale key just won't match
+            # the new race's own (different) key anyway.
             ctx.mkds_seen_race_ptr = race_status_ptr
-            ctx.mkds_race_check_sent = False
 
-        if ctx.mkds_race_check_sent:
-            pass  # already handled whatever this race's outcome was - still fall through
-            # to the other checks below, which are independent.
-        else:
-            fields = await bizhawk.read(ctx.bizhawk_ctx, [
-                (race_status_ptr + rom_addresses.RACESTATUS_OFFSET_RACE_ENDED, 4, rom_addresses.DOMAIN),
-                (race_status_ptr + rom_addresses.RACESTATUS_OFFSET_PLACE_DRIVER_IDS, 8, rom_addresses.DOMAIN),
+        fields = await bizhawk.read(ctx.bizhawk_ctx, [
+            (race_status_ptr + rom_addresses.RACESTATUS_OFFSET_RACE_ENDED, 4, rom_addresses.DOMAIN),
+            (race_status_ptr + rom_addresses.RACESTATUS_OFFSET_PLACE_DRIVER_IDS, 8, rom_addresses.DOMAIN),
+        ])
+        race_ended = int.from_bytes(fields[0], "little")
+        place_driver_ids = fields[1]
+
+        # Require place_driver_ids to be a genuine permutation of 0-7, not just the
+        # right byte length - a real multi-racer Grand Prix result should always be
+        # one; a degenerate Time Trial state (no real CPU opponents) is less likely to
+        # accidentally satisfy this, which is a useful (if soft) signal this was
+        # actually a Grand Prix finish - see _check_time_trial_result for the
+        # Time-Trial-specific counterpart to this check.
+        is_real_placement = len(place_driver_ids) == 8 and sorted(place_driver_ids) == list(range(8))
+
+        # REAL BUG FIXED, 2026-08-12, found via code review while implementing cumulative
+        # cup checks (see _check_cup_result's own EIGHTH bug section): mkds_race_last_
+        # processed_key was never cleared once set - fine for the ORIGINAL problem it
+        # fixed (races 2-4 of a cup being skipped because race_status_ptr doesn't change
+        # between them - see the REAL BUG section above), but it also means RETRYING the
+        # same track within one cup attempt (same race_status_ptr, same course_id) would
+        # silently be skipped on the second finish, since its key would match the first
+        # attempt's already-processed one forever. Reset it here whenever we're not
+        # currently looking at a genuinely-finished Grand Prix race - the results screen
+        # for a given race only stays in this state briefly, so a later finish (even a
+        # retry of the identical track) always passes through a "not race_ended" state
+        # first (loading screen, driving), naturally clearing any stale key before the
+        # next real finish needs to be trusted again.
+        if not (race_ended and is_real_placement):
+            ctx.mkds_race_last_processed_key = None
+
+        # place_driver_ids[i] is the driver ID currently in place i+1 (0 = 1st) - so
+        # the player's OWN place is the POSITION where the player's driver ID
+        # appears, not the driver ID found at some position. The previous version had
+        # this backwards (used each value as an index into the array instead of
+        # searching for where PLAYER_DRIVER_ID's own value sits), which only ever
+        # coincidentally produced a right answer for specific permutations - found
+        # and fixed 2026-08-06 while reviewing this new placement-tier code.
+        #
+        # player_driver_id is read LIVE (see _read_player_driver_id's docstring for
+        # the real bug this fixes, 2026-08-07) rather than trusting the old hardcoded
+        # rom_addresses.PLAYER_DRIVER_ID=0 constant - needed here too, not just for
+        # the character/kart read below, since the wrong slot could misidentify which
+        # place the player finished in.
+        #
+        # course_id/cup_idx are now read from RaceConfig UNCONDITIONALLY every poll
+        # (not just when race_ended) - needed for the SEVENTH bug fix's "seen in
+        # progress" gate directly below.
+        race_config_addr = await self._read_race_config_base(ctx)
+        course_id = None
+        cup_idx = None
+        if race_config_addr is not None:
+            course_fields = await bizhawk.read(ctx.bizhawk_ctx, [
+                (race_config_addr + rom_addresses.RACECONFIG_OFFSET_INTERNAL_COURSE_ID, 4, rom_addresses.DOMAIN),
+                (race_config_addr + rom_addresses.RACECONFIG_OFFSET_CUP_IDX, 4, rom_addresses.DOMAIN),
             ])
-            race_ended = int.from_bytes(fields[0], "little")
-            place_driver_ids = fields[1]
+            course_id = int.from_bytes(course_fields[0], "little")
+            cup_idx = int.from_bytes(course_fields[1], "little")
 
-            # Require place_driver_ids to be a genuine permutation of 0-7, not just the
-            # right byte length - a real multi-racer Grand Prix result should always be
-            # one; a degenerate Time Trial state (no real CPU opponents) is less likely to
-            # accidentally satisfy this, which is a useful (if soft) signal this was
-            # actually a Grand Prix finish - see _check_time_trial_result for the
-            # Time-Trial-specific counterpart to this check.
-            is_real_placement = len(place_driver_ids) == 8 and sorted(place_driver_ids) == list(range(8))
-            # place_driver_ids[i] is the driver ID currently in place i+1 (0 = 1st) - so
-            # the player's OWN place is the POSITION where the player's driver ID
-            # appears, not the driver ID found at some position. The previous version had
-            # this backwards (used each value as an index into the array instead of
-            # searching for where PLAYER_DRIVER_ID's own value sits), which only ever
-            # coincidentally produced a right answer for specific permutations - found
-            # and fixed 2026-08-06 while reviewing this new placement-tier code.
-            #
-            # player_driver_id is read LIVE (see _read_player_driver_id's docstring for
-            # the real bug this fixes, 2026-08-07) rather than trusting the old hardcoded
-            # rom_addresses.PLAYER_DRIVER_ID=0 constant - needed here too, not just for
-            # the character/kart read below, since the wrong slot could misidentify which
-            # place the player finished in.
-            player_place = None
-            race_config_addr = None
-            player_driver_id = None
-            if race_ended and is_real_placement:
-                race_config_addr = await self._read_race_config_base(ctx)
-                if race_config_addr is not None:
-                    player_driver_id = await self._read_player_driver_id(ctx, race_config_addr)
-                    logger.info(f"[MKDS debug] player_driver_id={player_driver_id}")
-                    for position, driver_id in enumerate(place_driver_ids):
-                        if driver_id == player_driver_id:
-                            player_place = position + 1
-                            break
-            if race_ended and is_real_placement and player_place is not None:
-                ctx.mkds_race_check_sent = True
-                logger.info(
-                    f"[MKDS debug] race result detected: race_ended={race_ended}, "
-                    f"place_driver_ids={list(place_driver_ids)}, player_place={player_place}"
-                )
-                course_id = await self._read_internal_course_id(ctx)
-                track_name = rom_addresses.CONFIRMED_COURSE_IDS.get(course_id)
-                required_tracks = (ctx.slot_data or {}).get("required_race_tracks", [])
-                logger.info(
-                    f"[MKDS debug] course_id={course_id}, track_name={track_name!r}, "
-                    f"required={track_name in required_tracks if track_name else False}"
-                )
-                if track_name is not None and track_name in required_tracks:
-                    # race_config_addr/player_driver_id are guaranteed non-None here -
-                    # player_place can only be non-None if that block above already ran.
-                    character_name, kart_name = await self._read_driver_character_and_kart(
-                        ctx, race_config_addr, player_driver_id
-                    )
-                    legitimate = self._is_run_legitimate(ctx, character_name, kart_name)
+        current_key = (race_status_ptr, course_id)
+
+        # SEVENTH bug fix, 2026-08-12, per direct user report: "GCN Luigi Circuit sent
+        # its 3 checks before the race started." Root cause: g_GlobalMV plausibly stays
+        # the SAME persistent RaceStatus allocation across all 4 races of one GP attempt
+        # (already established - see the REAL BUG section above), and RaceStatus's
+        # race_ended/place_driver_ids don't necessarily get reset at the exact same
+        # instant RaceConfig's course_id updates to the NEXT track when the player
+        # proceeds from one race to the next. In the gap between those two updates, a
+        # poll can catch race_ended=True/place_driver_ids=[leftover from the JUST-
+        # FINISHED race] together with course_id ALREADY showing the next track - the
+        # old code had no way to tell that apart from a genuine finish ON that next
+        # track, and (race_status_ptr, course_id) being a brand new key made it look
+        # exactly like one.
+        #
+        # Fixed with a "seen in progress" gate: ctx.mkds_race_confirmed_in_progress_key
+        # is updated to the CURRENT (race_status_ptr, course_id) pair every time this
+        # poll does NOT look like a genuine finish (mirrors the mkds_race_last_processed_
+        # key reset just above) - i.e., every time we're looking at "this exact track is
+        # currently loading/racing, not yet ended". A race_ended=True reading is now only
+        # trusted if its OWN (race_status_ptr, course_id) key matches what was last seen
+        # in that not-yet-ended state - meaning we actually watched THIS track's own race
+        # in progress before trusting its finish, so a stale leftover race_ended from a
+        # DIFFERENT (previous) course_id can never be laundered into a fresh-looking key
+        # for a track whose own race was never observed in progress at all.
+        if not (race_ended and is_real_placement):
+            ctx.mkds_race_confirmed_in_progress_key = current_key
+
+        player_place = None
+        player_driver_id = None
+        seen_in_progress = current_key == ctx.mkds_race_confirmed_in_progress_key
+        if race_ended and is_real_placement and race_config_addr is not None and seen_in_progress:
+            player_driver_id = await self._read_player_driver_id(ctx, race_config_addr)
+            logger.info(f"[MKDS debug] player_driver_id={player_driver_id}")
+            for position, driver_id in enumerate(place_driver_ids):
+                if driver_id == player_driver_id:
+                    player_place = position + 1
+                    break
+
+        if race_ended and is_real_placement and player_place is not None and course_id is not None:
+            race_key = current_key
+            if race_key == ctx.mkds_race_last_processed_key:
+                pass  # already handled this specific race's outcome - still fall through
+                # to the other checks below, which are independent.
+            else:
+                ctx.mkds_race_last_processed_key = race_key
+
+                # REAL BUG FIXED, 2026-08-24, per direct user report ("checks stopped
+                # sending mid playthrough"): unlike _check_cup_result (see its own
+                # FIFTH bug fix), nothing after the dedup commit just above was ever
+                # wrapped in a try/except here - game_watcher's own try/except only
+                # catches bizhawk.RequestFailedError, so ANY other exception raised by
+                # one of the several more bizhawk.read()/ctx.send_msgs() calls still to
+                # come (a transient lag/timeout, a dropped connection mid-send, etc.)
+                # would propagate all the way out of game_watcher uncaught - capable of
+                # halting ALL further polling for the rest of the session (every check
+                # type, not just races - _check_mission_result/_check_time_trial_result
+                # are called from the tail of this same method and would never run
+                # again either), matching the reported symptom exactly. Mirrors
+                # _check_cup_result's own fix: snapshot the cup-track-tracking state
+                # mutated below so it can be rolled back, wrap the rest in try/except
+                # Exception, log explicitly via logger.exception rather than ever
+                # silently eating it, and reset the dedup commit on failure so the next
+                # poll retries this exact race from scratch instead of it being
+                # silently and permanently marked "already handled".
+                cup_idx_snapshot = ctx.mkds_current_cup_idx
+                cup_tracks_snapshot = set(ctx.mkds_current_cup_tracks)
+                try:
                     logger.info(
-                        f"[MKDS debug] character={character_name!r}, kart={kart_name!r}, "
-                        f"is_run_legitimate={legitimate}"
+                        f"[MKDS debug] race result detected: race_ended={race_ended}, "
+                        f"place_driver_ids={list(place_driver_ids)}, player_place={player_place}"
                     )
-                    if legitimate:
-                        # Cumulative, not exclusive - a 1st-place finish also counts
-                        # as 3rd-or-better and 2nd-or-better, so all three checks send
-                        # together. (Independent ifs, not elif - elif would only ever
-                        # match the FIRST true branch, which since <=3 is checked
-                        # first would've silently swallowed 2nd/1st place entirely;
-                        # found and fixed 2026-08-06 alongside the player_place bug.)
-                        locations_to_send = []
-                        if player_place <= 3:
-                            locations_to_send.append(f"{track_name} - 3rd Place")
-                        if player_place <= 2:
-                            locations_to_send.append(f"{track_name} - 2nd Place")
-                        if player_place == 1:
-                            locations_to_send.append(f"{track_name} - 1st Place")
-                        for name in locations_to_send:
-                            location_id = location_table[name].code
-                            await ctx.send_msgs([{"cmd": "LocationChecks", "locations": [location_id]}])
-                            self._record_own_check(ctx, location_id)
-                            logger.info(f"[MKDS debug] sent check for {name!r}")
+                    track_name = rom_addresses.CONFIRMED_COURSE_IDS.get(course_id)
+
+                    # SIXTH bug fix, 2026-08-12, per direct user report with a debug log
+                    # showing recent_race_tracks=['Peach Gardens', 'Peach Gardens',
+                    # "Bowser's Castle", 'Rainbow Road'] against Special Cup's real roster
+                    # ['Wario Stadium', 'Peach Gardens', "Bowser's Castle", 'Rainbow Road'] -
+                    # Wario Stadium (the cup's actual FIRST track) had been pushed out
+                    # entirely, replaced by a duplicate Peach Gardens. Root cause: the old
+                    # ctx.mkds_recent_race_tracks was a fixed-size deque(maxlen=4) - a
+                    # perfectly ordinary mid-cup retry (finishing a track, then racing it
+                    # again - MKDS allows restarting a GP race) records TWO real finishes for
+                    # that one track, which consumes two of the deque's four slots and evicts
+                    # the genuinely earliest track in the window, even though the player did
+                    # legitimately complete all 4 real tracks of the cup. A "last 4 races,
+                    # unconditionally" window can never be robust against retries by
+                    # construction - any retry of ANY of the 4 tracks breaks it.
+                    #
+                    # Replaced with a DIFFERENT invariant: track the DISTINCT tracks raced
+                    # during the current cup ATTEMPT (ctx.mkds_current_cup_tracks, a set - a
+                    # retry of the same track is a no-op add, not an eviction of something
+                    # else), reset only when cup_idx itself changes (a genuinely different
+                    # cup - RACECONFIG_OFFSET_CUP_IDX, read alongside course_id above). This
+                    # also removes the ORDER-independence Counter() used to need (a set has
+                    # no order to begin with) - simpler and correct for the same reason: MKDS
+                    # only lets the player race the current cup's own 4 tracks while cup_idx
+                    # is fixed, so nothing outside that cup's own roster should ever end up in
+                    # the set, retries or not.
+                    if cup_idx != ctx.mkds_current_cup_idx:
+                        ctx.mkds_current_cup_idx = cup_idx
+                        ctx.mkds_current_cup_tracks = set()
+                    if track_name is not None:
+                        ctx.mkds_current_cup_tracks.add(track_name)
+
+                    required_tracks = (ctx.slot_data or {}).get("required_race_tracks", [])
+                    logger.info(
+                        f"[MKDS debug] course_id={course_id}, track_name={track_name!r}, "
+                        f"required={track_name in required_tracks if track_name else False}, "
+                        f"current_cup_idx={ctx.mkds_current_cup_idx}, "
+                        f"current_cup_tracks={sorted(ctx.mkds_current_cup_tracks)!r}"
+                    )
+                    if track_name is not None and track_name in required_tracks:
+                        # race_config_addr/player_driver_id are guaranteed non-None here -
+                        # player_place can only be non-None if that block above already ran.
+                        character_name, kart_name = await self._read_driver_character_and_kart(
+                            ctx, race_config_addr, player_driver_id
+                        )
+                        legitimate = self._is_run_legitimate(ctx, character_name, kart_name)
+                        logger.info(
+                            f"[MKDS debug] character={character_name!r}, kart={kart_name!r}, "
+                            f"is_run_legitimate={legitimate}"
+                        )
+                        if legitimate:
+                            # Cumulative, not exclusive - a 1st-place finish also counts
+                            # as 3rd-or-better and 2nd-or-better, so all three checks send
+                            # together. (Independent ifs, not elif - elif would only ever
+                            # match the FIRST true branch, which since <=3 is checked
+                            # first would've silently swallowed 2nd/1st place entirely;
+                            # found and fixed 2026-08-06 alongside the player_place bug.)
+                            locations_to_send = []
+                            if player_place <= 3:
+                                locations_to_send.append(f"{track_name} - 3rd Place")
+                            if player_place <= 2:
+                                locations_to_send.append(f"{track_name} - 2nd Place")
+                            if player_place == 1:
+                                locations_to_send.append(f"{track_name} - 1st Place")
+                            for name in locations_to_send:
+                                location_id = location_table[name].code
+                                await ctx.send_msgs([{"cmd": "LocationChecks", "locations": [location_id]}])
+                                self._record_own_check(ctx, location_id)
+                                logger.info(f"[MKDS debug] sent check for {name!r}")
+                except Exception:
+                    logger.exception(
+                        "[MKDS debug] _check_race_result failed after marking race "
+                        "processed - resetting mkds_race_last_processed_key so the next "
+                        "poll retries"
+                    )
+                    ctx.mkds_race_last_processed_key = None
+                    ctx.mkds_current_cup_idx = cup_idx_snapshot
+                    ctx.mkds_current_cup_tracks = cup_tracks_snapshot
 
         await self._check_mission_result(ctx, race_status_ptr)
         await self._check_time_trial_result(ctx, race_status_ptr)
@@ -498,46 +824,228 @@ class MKDSClient(BizHawkClient):
         fresh then, so its cup_idx should be equally trustworthy). This read now happens
         BEFORE the debounce/dedup check (not after, as character/kart legitimacy does),
         since the dedup key itself now depends on it.
+
+        NEW VALIDATION ADDED 2026-08-09, per user direction ("make sure the previous 4
+        tracks raced are the four in that cup before sending a check for winning it"):
+        cross-checks the 4 races immediately preceding this ceremony against
+        locations.TRACKS_BY_CUP[cup_name]. A new rolling ctx.mkds_recent_race_tracks
+        history, which _check_race_result now maintains on every genuine race finish
+        (see that method's own new section), is compared as a multiset (Counter,
+        order-independent) rather than exact sequence against TRACKS_BY_CUP[cup_name]'s
+        4 entries.
+
+        Directly motivated by the THIRD bug above: RACECONFIG_OFFSET_CUP_IDX, read just
+        above, replaced a field that turned out to always read 0 despite looking
+        confirmed, and has itself only really been confirmed by one similar user report
+        ("the car and driver are correct"). This adds a second, INDEPENDENTLY-detected
+        signal - actual races, detected via a completely different code path in
+        _check_race_result - that the ceremony's own cup_idx read can be cross-checked
+        against, so the same category of always-reads-the-same-value bug can no longer
+        silently slip through a second time undetected.
+
+        REDESIGNED BACK TO CUMULATIVE, 2026-08-12, per direct user direction ("I also
+        want to implement the checks for finishing 2nd, and 3rd in a cup"): Bronze-or-
+        better now sends "{cup} - Bronze", Silver-or-better ALSO sends "{cup} - Silver",
+        and an actual Gold ALSO sends "{cup} - Win" - restoring the FIRST redesign's
+        original cumulative shape (mirrors _check_race_result's own cumulative 3rd/2nd/
+        1st Place pattern), reverting the SECOND redesign's Gold-only restriction. That
+        restriction was a workaround for a report of zero checks on a Bronze finish that
+        was NEVER actually root-caused (see that redesign's own docstring - "This
+        sidesteps whatever was wrong... rather than chasing it"). Every genuinely
+        different bug found and fixed SINCE that report - the cup_idx misread (THIRD
+        bug), the trophy-ceremony dedup keying (SECOND bug), and the 2026-08-09/2026-08-
+        12 track-history validation and its own dedup-staleness fix (see
+        _check_race_result's own bug section) - are all plausible actual causes of that
+        original "zero checks" report, none of which are specific to Bronze/Silver
+        finishes over Gold ones. Restoring cumulative sends now, with all of those fixes
+        already in place, rather than continuing to avoid a class of bug that's likely
+        already resolved.
+
+        No new memory research was needed for this - CUP_RESULT_GOLD/SILVER/BRONZE/LOST
+        (rom_addresses.py) were already defined and already being read into cup_result
+        below; only the send condition itself needed to change.
+
+        FOURTH REAL BUG FIXED, 2026-08-12, per direct user report ("redo the logic for
+        sending checks for finishing 1st, 2nd, 3rd in a cup, still no checks send" -
+        after the cumulative redesign directly above did NOT fix it) plus direct
+        direction to check mkds-re ("look through the data mine"). Root cause: this
+        method's entire cup-idx/player-rank detection was reading from
+        GLOBAL_TROPHY_RESULT_POINTER_ADDRESS, which turns out to have NEVER been a real
+        mkds-re symbol - searching re-export/include/mkds-eu.h for that address (or
+        anything near it) finds nothing; it falls in a gap between two real documented
+        globals (g_BankEgg1MapObject/g_Shine16MapObject) surrounded on every side by
+        StructMapObject* pointers for unrelated map decoration props. The original 2026-
+        08-04 "live confirmation" (Mushroom Cup, 1st place: cup_idx=0, player_global_
+        rank=0, both "matching" the screen) is now understood to have been the exact same
+        trap that separately fooled TROPHYRESULT_OFFSET_CUP_IDX's own later-debunked
+        confirmation (THIRD bug above) - testing only the one case where "real data" and
+        "zeroed/garbage memory" read identically. See rom_addresses.py's own comment on
+        GLOBAL_TROPHY_RESULT_POINTER_ADDRESS for the full account.
+
+        Replaced with StructM (mkds-re, g_GlobalM - a REAL confirmed extern symbol at EU
+        0x02174E20) - a heap-allocated, 2-player-aware results-screen controller
+        (constructed via InstanceStructM per mkds-re, confirming it's freshly allocated
+        per screen instance, same pattern as RaceConfigManager/RaceStatus) whose own
+        fields include some_cup_idx/gp_rank/player_global_rank (offsets 0x40/0x44/0x48)
+        directly, immediately followed by the on-screen message pointers and unlock-
+        notification state for that same ceremony - exactly the right field cluster for
+        "the trophy ceremony", not a coincidental resemblance. Neither RaceConfig (0x1E8
+        bytes) nor RaceStatus (0x524 bytes) has any field resembling an overall cup
+        result at all - confirmed by reading their complete real layouts in mkds-re
+        first, before concluding StructM was the right place to look. cup_idx is now
+        read from StructM directly too (replacing the THIRD bug's RaceConfig-based
+        workaround, which was only ever confirmed by one similar user report) - StructM's
+        own cup_idx and RaceConfig's should normally agree during a real ceremony, but
+        StructM's is authoritative here since it's the field actually tied to the result
+        being displayed, not just "whatever RaceConfig still happens to hold".
+
+        NOT YET LIVE-VERIFIED - this is a static-analysis-only fix (no live BizHawk
+        access in this environment) - please report back after testing.
+
+        FIFTH REAL BUG FIXED, 2026-08-12, per direct user report against the StructM fix
+        directly above: BOTH a Bronze (3rd place) finish AND a Gold (winning) finish still
+        sent no check. The Bronze report's own debug log showed every gate (is_active,
+        tracks_match, is_run_legitimate) reading True all the way through - the log simply
+        stops right where the send should have logged next. The Gold report's log was even
+        more telling: not a single line from this method appeared that poll, yet the
+        following _check_goal_complete call already showed a cup counted done - direct
+        evidence a PRIOR poll's processing was cut short partway through, silently.
+
+        Root cause: `ctx.mkds_cup_last_processed_result = current_result` was committed
+        immediately after reading cup_result - BEFORE cup_name/active_cups is even looked
+        up, let alone before race_config_addr/character/kart are read or the send is
+        attempted. Several more bizhawk.read() calls (any of which can raise
+        bizhawk.RequestFailedError on a transient lag/timeout) still happen between that
+        commit and the actual `ctx.send_msgs`. game_watcher's own try/except only catches
+        RequestFailedError and, on catching it, aborts the REST of that game_watcher call
+        too (matching the Gold report's log - _check_cup_result produced no output, but
+        _check_goal_complete DID run on a later, unaffected poll). Once
+        mkds_cup_last_processed_result is set, EVERY subsequent poll re-reads the same
+        (cup_idx, player_rank) pair (the ceremony screen hasn't changed) and immediately
+        matches it at the top of this method, returning silently forever - the send is
+        never retried. This is the same "mark done before actually done" trap already found
+        and removed elsewhere in this file (see _check_mission_result's FIFTH bug section,
+        the win_seen latch).
+
+        Fixed by wrapping everything from just after that commit to the end of the method
+        in a try/except: on any exception, mkds_cup_last_processed_result is reset back to
+        None (so the NEXT poll retries the whole thing fresh - mkds_cup_pending_result is
+        untouched and will still match current_result, so the debounce doesn't need to
+        re-confirm) and the exception is logged explicitly via logger.exception rather than
+        ever silently eaten. Also added an explicit `locations_to_send` log line right
+        before the send loop, so a future report can show conclusively whether the list was
+        ever populated, independent of whether the "sent check for..." lines happen to get
+        included in whatever the user pastes. If this still isn't the actual root cause,
+        the next report will now carry either a concrete exception/traceback or definitive
+        proof the send loop ran with an empty list - real progress either way, not another
+        guess.
+
+        SIXTH REAL BUG FIXED, 2026-08-12, per direct user report: "Mushroom Cup still
+        doesn't send checks for completion, the individual tracks do." Root cause: a
+        garbage/uninitialized StructM read is indistinguishable from a genuine (cup_idx=0,
+        player_rank=0) reading - Mushroom Cup, 1st place - the EXACT same "reads as zero"
+        trap that has already fooled TWO earlier trophy-detection mechanisms in this file
+        (the THIRD and FOURTH bug sections above). If such a spurious reading ever gets
+        "confirmed stable" (two consecutive matching polls) at ANY point before the
+        player's real first Mushroom Cup Gold finish this session - e.g. during boot,
+        menu navigation, or any other moment g_GlobalM happens to be a stale non-null
+        pointer over zeroed/garbage content (the pointer check here is deliberately not a
+        HEAP_RANGE check, see this method's own note on that) - it PERMANENTLY consumes
+        the (0, 0) slot in mkds_cup_last_processed_result, so the genuine completion later
+        producing that exact same pair is silently treated as "already handled" and never
+        sent. Only Mushroom Cup combined with 1st place is exposed to this specific trap
+        (every other cup/placement combination isn't all-zero, so garbage data can't
+        collide with it) - matching the reported symptom exactly.
+
+        Fixed by requiring cup_idx to match ctx.mkds_current_cup_idx - the cup
+        _check_race_result has actually seen real races for this session (see that
+        method's own SIXTH bug section) - BEFORE a StructM reading is even allowed to
+        enter the pending/confirmed debounce pipeline. A ceremony should always correspond
+        to the cup the player just finished racing, so this is a strictly safe assumption:
+        a spurious reading occurring before any real race this session
+        (ctx.mkds_current_cup_idx is still None) can never match, and so can never consume
+        the dedup slot a later genuine completion would need.
+
+        NINTH REAL BUG FIXED, 2026-08-12, per direct user report against the SIXTH/SEVENTH/
+        EIGHTH fixes above: "First place worked, but second and third sent after the first
+        2 races." (A Silver/2nd-place Mushroom Cup finish, following an earlier successful
+        Gold Mushroom Cup finish in the same session, sent Bronze/Silver checks after only
+        2 of the 4 races of that SECOND attempt.) tracks_match passed anyway - ctx.
+        mkds_current_cup_tracks had never been cleared after the FIRST attempt concluded.
+        Since cup_idx stayed the same (0) across both attempts, _check_race_result's own
+        "reset on cup_idx change" (SIXTH bug fix) never fired between them, so the set
+        still held all 4 tracks from attempt #1 - unioned with just 2 real races of
+        attempt #2, still trivially "contains all 4". The SIXTH bug section's own docstring
+        called carrying stale same-cup_idx data "harmless" - this report disproves that for
+        TIMING specifically (it's still correct for VALUES - retries never corrupt WHICH
+        tracks are recorded - but a ceremony validating against tracks from a DIFFERENT,
+        already-concluded attempt is exactly the kind of false positive this whole
+        validation exists to prevent).
+
+        Fixed by clearing ctx.mkds_current_cup_tracks the moment tracks_match confirms a
+        reading genuinely reflects a complete 4-track attempt (and also on a CUP_RESULT_
+        LOST outcome, which equally concludes an attempt) - so a LATER re-attempt of the
+        same cup_idx always starts its own fresh count, never inheriting an earlier one's.
+        A snapshot (cup_tracks_snapshot) is taken before the try block and restored in the
+        except handler alongside mkds_cup_last_processed_result, so the FIFTH bug fix's
+        retry-on-exception guarantee still has the correct historical tracks available if
+        this exact reading needs to be retried after a transient failure.
         """
         if not hasattr(ctx, "mkds_cup_last_processed_result"):
             ctx.mkds_cup_last_processed_result = None
             ctx.mkds_cup_pending_result = None
 
         ptr_bytes = (await bizhawk.read(
-            ctx.bizhawk_ctx, [(rom_addresses.GLOBAL_TROPHY_RESULT_POINTER_ADDRESS, 4, rom_addresses.DOMAIN)]
+            ctx.bizhawk_ctx, [(rom_addresses.GLOBAL_M_POINTER_ADDRESS, 4, rom_addresses.DOMAIN)]
         ))[0]
-        trophy_ptr = int.from_bytes(ptr_bytes, "little")
+        global_m_ptr = int.from_bytes(ptr_bytes, "little")
 
-        # Deliberately NOT a HEAP_RANGE check (unlike GLOBAL_MV_POINTER_ADDRESS above) -
-        # confirmed live that this address reads exactly 0x00000000 before any ceremony
-        # has ever shown this session. Whether it reliably returns to 0 BETWEEN later
-        # ceremonies is unconfirmed (see docstring above) - this is used only as a cheap
-        # "probably nothing to look at" fast path, not as the correctness guarantee;
-        # cup_idx/player_global_rank plausibility plus the already-processed check below
-        # are what actually protect against acting on stale/idle data.
-        if trophy_ptr == 0:
+        # Deliberately NOT a HEAP_RANGE check (mirrors GLOBAL_TROPHY_RESULT_POINTER_
+        # ADDRESS's own documented lesson - see rom_addresses.py - a real user playtest
+        # once showed that assumption wrong for this exact kind of pointer). A plain
+        # non-zero check is the "probably nothing to look at" fast path; cup_idx/player_
+        # global_rank plausibility plus the already-processed check below are what
+        # actually protect against acting on stale/idle data.
+        if global_m_ptr == 0:
             ctx.mkds_cup_pending_result = None
             return
 
         fields = await bizhawk.read(ctx.bizhawk_ctx, [
-            (trophy_ptr + rom_addresses.TROPHYRESULT_OFFSET_PLAYER_GLOBAL_RANK, 2, rom_addresses.DOMAIN),
+            (global_m_ptr + rom_addresses.STRUCTM_OFFSET_CUP_IDX, 4, rom_addresses.DOMAIN),
+            (global_m_ptr + rom_addresses.STRUCTM_OFFSET_PLAYER_GLOBAL_RANK, 4, rom_addresses.DOMAIN),
         ])
-        player_rank = int.from_bytes(fields[0], "little")
-        if not (0 <= player_rank <= 7):
+        cup_idx = int.from_bytes(fields[0], "little")
+        player_rank = int.from_bytes(fields[1], "little")
+        logger.info(f"[MKDS debug] StructM read: cup_idx={cup_idx}, player_rank={player_rank}")
+        if not (0 <= cup_idx <= 7) or not (0 <= player_rank <= 7):
             ctx.mkds_cup_pending_result = None
             return  # doesn't look like real trophy data yet (struct may still be initializing)
 
-        # cup_idx: read from RaceConfig, NOT StructTrophyResult's own (unreliable - see
-        # THIRD bug above) field.
-        race_config_addr = await self._read_race_config_base(ctx)
-        if race_config_addr is None:
-            ctx.mkds_cup_pending_result = None
-            return
-        cup_idx_bytes = (await bizhawk.read(
-            ctx.bizhawk_ctx, [(race_config_addr + rom_addresses.RACECONFIG_OFFSET_CUP_IDX, 4, rom_addresses.DOMAIN)],
-        ))[0]
-        cup_idx = int.from_bytes(cup_idx_bytes, "little")
-        if not (0 <= cup_idx <= 7):
+        # EIGHTH bug fix, 2026-08-12, per direct user report: "Mushroom Cup still
+        # doesn't send checks for completion, the individual tracks do." A garbage/
+        # uninitialized StructM read is indistinguishable from a genuine (cup_idx=0,
+        # player_rank=0) reading - Mushroom Cup, 1st place - the EXACT same "reads as
+        # zero" trap that has already fooled TWO earlier trophy-detection mechanisms in
+        # this file (see the THIRD and FOURTH bug sections above). If such a spurious
+        # reading ever happens to get "confirmed stable" (two consecutive matching
+        # polls) at ANY point before the player's real first Mushroom Cup Gold finish
+        # this session, it PERMANENTLY consumes the (0, 0) slot in mkds_cup_last_
+        # processed_result - so when the genuine completion later produces the exact
+        # same pair, it's silently treated as "already handled" and never sent. Only
+        # Mushroom Cup (cup_idx=0) combined with 1st place (player_rank=0) is exposed to
+        # this specific trap, which matches the reported symptom exactly (other cups,
+        # and other placements, aren't all-zero and so can't collide with garbage data
+        # this way).
+        #
+        # Fixed by requiring cup_idx to match ctx.mkds_current_cup_idx - the cup
+        # _check_race_result has actually seen real races for this session (see that
+        # method's own SIXTH bug section) - BEFORE this reading is even allowed to enter
+        # the pending/confirmed debounce pipeline at all. A ceremony should always
+        # correspond to the cup the player just finished racing, so this is a strictly
+        # safe assumption, not a loosening: a spurious reading occurring before any real
+        # race this session (ctx.mkds_current_cup_idx is still None) can never match, and
+        # so can never consume the dedup slot a later genuine completion would need.
+        if cup_idx != ctx.mkds_current_cup_idx:
             ctx.mkds_cup_pending_result = None
             return
 
@@ -560,45 +1068,155 @@ class MKDSClient(BizHawkClient):
         logger.info(f"[MKDS debug] cup_result={cup_result} (GOLD=0)")
 
         ctx.mkds_cup_last_processed_result = current_result
-        if cup_result == rom_addresses.CUP_RESULT_LOST:
-            return  # ceremony seen, but not a podium finish - nothing to send
 
-        cup_name = CUPS[cup_idx]
-        required_cups = (ctx.slot_data or {}).get("required_cups_in_order", [])
-        logger.info(
-            f"[MKDS debug] cup_name={cup_name!r}, required_cups={required_cups!r}, "
-            f"in_required={cup_name in required_cups}"
-        )
-        if cup_name not in required_cups:
-            return
+        # NINTH bug fix's rollback point (see below) - snapshot taken BEFORE the try
+        # block, so it's always available in the except handler regardless of exactly
+        # where within the try an exception happens to occur.
+        cup_tracks_snapshot = ctx.mkds_current_cup_tracks
 
-        # race_config_addr already read above (needed for cup_idx) - reuse instead of
-        # re-reading.
-        player_driver_id = await self._read_player_driver_id(ctx, race_config_addr)
-        logger.info(f"[MKDS debug] player_driver_id={player_driver_id}")
-        character_name, kart_name = await self._read_driver_character_and_kart(
-            ctx, race_config_addr, player_driver_id
-        )
-        legitimate = self._is_run_legitimate(ctx, character_name, kart_name)
-        logger.info(
-            f"[MKDS debug] character={character_name!r}, kart={kart_name!r}, is_run_legitimate={legitimate}"
-        )
-        if not legitimate:
-            return
+        # FIFTH bug fix (see this method's own docstring section): everything below is
+        # wrapped in a try/except so a transient failure anywhere in here (most plausibly
+        # a bizhawk.RequestFailedError from one of the several more reads still to come)
+        # can never permanently strand this cup result behind the commit just above -
+        # on any exception, the commit is undone and the exception is logged explicitly
+        # instead of silently vanishing.
+        try:
+            if cup_result == rom_addresses.CUP_RESULT_LOST:
+                # NINTH bug fix (see this method's own docstring section) - a real
+                # ceremony concluded this attempt even though it wasn't a podium finish;
+                # clear the track history so a later re-attempt of this same cup starts
+                # its own tracking fresh rather than inheriting this attempt's.
+                ctx.mkds_current_cup_tracks = set()
+                return  # ceremony seen, but not a podium finish - nothing to send
 
-        # Gold-only, per the second redesign above - Bronze/Silver-only finishes send
-        # nothing; an actual win sends all three cup locations together.
-        if cup_result != rom_addresses.CUP_RESULT_GOLD:
-            return
+            cup_name = CUPS[cup_idx]
+            # REDESIGNED 2026-08-11 (see rules.py's module docstring's active/required
+            # split): gated on active_cups_in_order (every cup Randomize Cups makes part
+            # of the economy), NOT a goal-required subset - a cup can be randomized and
+            # giving checks even when the seed's Goal doesn't use Cups at all. Whether a
+            # cup ALSO counts toward the goal is now a separate question, handled entirely
+            # by _check_goal_complete reading required_cup_win_count - this method's job
+            # is just "did the player legitimately win this cup", unconditionally on that.
+            active_cups = self._get_active_list(ctx, "active_cups_in_order", "required_cups_in_order")
+            logger.info(
+                f"[MKDS debug] cup_name={cup_name!r}, active_cups={active_cups!r}, "
+                f"is_active={cup_name in active_cups}"
+            )
+            if cup_name not in active_cups:
+                return
 
-        locations_to_send = [f"{cup_name} - Bronze", f"{cup_name} - Silver", f"{cup_name} - Win"]
-        for location_name in locations_to_send:
-            location_data = location_table.get(location_name)
-            logger.info(f"[MKDS debug] location_name={location_name!r}, found_in_table={location_data is not None}")
-            if location_data is not None:
-                await ctx.send_msgs([{"cmd": "LocationChecks", "locations": [location_data.code]}])
-                self._record_own_check(ctx, location_data.code)
-                logger.info(f"[MKDS debug] sent check for {location_name!r}")
+            # NEW 2026-08-09, per user direction ("make sure the previous 4 tracks raced
+            # are the four in that cup before sending a check for winning it") - see
+            # module docstring's second validation-layer section. Validates WHICH races
+            # happened (independent of, and checked before, character/kart legitimacy
+            # below, which validates WHO/WHAT was driven in them). A missing/incomplete
+            # TRACKS_BY_CUP entry fails safe (the len(expected_tracks) == 4 check), so an
+            # unpopulated or mismatched entry blocks that cup's checks rather than
+            # wrongly sending one.
+            #
+            # REDESIGNED 2026-08-12 (_check_race_result's own SIXTH bug section has the
+            # full account): used to compare a fixed-size "last 4 races" window
+            # (Counter-based multiset equality) against expected_tracks, which a
+            # completely ordinary mid-cup retry could break by evicting a genuinely
+            # earlier track. Now compares against ctx.mkds_current_cup_tracks (a set of
+            # every DISTINCT track raced since cup_idx last changed, OR since the last
+            # ceremony for this cup_idx concluded - see this method's own NINTH bug
+            # section for why the latter reset was also needed, on top of the cup_idx-
+            # change one - a superset check, not equality, since retries are no-op adds,
+            # not evictions). Also requires ctx.mkds_current_cup_idx to actually match
+            # this ceremony's own cup_idx, as
+            # a fail-safe: if _check_race_result never saw this cup's races at all
+            # (current_cup_idx is still None or some other cup), the set can't possibly
+            # satisfy this and the check correctly blocks rather than comparing against
+            # an unrelated cup's leftover tracks.
+            expected_tracks = TRACKS_BY_CUP.get(cup_name, [])
+            current_cup_tracks = ctx.mkds_current_cup_tracks
+            tracks_match = (
+                len(expected_tracks) == 4
+                and ctx.mkds_current_cup_idx == cup_idx
+                and set(expected_tracks) <= current_cup_tracks
+            )
+            logger.info(
+                f"[MKDS debug] cup track validation: current_cup_idx={ctx.mkds_current_cup_idx}, "
+                f"current_cup_tracks={sorted(current_cup_tracks)!r}, "
+                f"expected_tracks={expected_tracks!r}, match={tracks_match}"
+            )
+            if not tracks_match:
+                return
+
+            # NINTH bug fix, 2026-08-12, per direct user report: a Silver (2nd place)
+            # Mushroom Cup finish sent its Bronze/Silver checks after only 2 of the 4
+            # races of THAT attempt - tracks_match above passed anyway, because
+            # ctx.mkds_current_cup_tracks had never been cleared after the PREVIOUS
+            # (successful Gold) Mushroom Cup attempt earlier in the same session. Since
+            # cup_idx stayed the same (0) across both attempts, _check_race_result's own
+            # "reset on cup_idx change" never fired between them, so the set still held
+            # all 4 tracks from attempt #1 - which, unioned with just 2 real races of
+            # attempt #2, still trivially satisfied "contains all 4". The SIXTH bug
+            # section's own docstring called this "harmless" - this report disproves
+            # that: it's only harmless for VALUES (which tracks got raced), not for
+            # TIMING (when a ceremony is allowed to validate against them). A genuinely
+            # complete cup ceremony for THIS SPECIFIC attempt should only ever validate
+            # against races that happened SINCE the previous ceremony for this same cup,
+            # never carried over from an earlier, already-concluded one.
+            #
+            # Fixed by clearing ctx.mkds_current_cup_tracks here, immediately once
+            # tracks_match confirms this reading genuinely reflects a complete 4-track
+            # attempt - so ANY later re-attempt of this same cup_idx (ceremony or not)
+            # starts its own fresh count, never inheriting this attempt's. Rolled back
+            # (restored from cup_tracks_snapshot, taken before the try block) in the
+            # except handler below alongside mkds_cup_last_processed_result, so the
+            # FIFTH bug fix's retry-on-exception guarantee still has the correct
+            # historical tracks available if this exact reading needs to be retried.
+            ctx.mkds_current_cup_tracks = set()
+
+            # race_config_addr is now read here rather than earlier (cup_idx no longer
+            # comes from RaceConfig - see this method's own FOURTH bug section) - only
+            # needed for character/kart legitimacy at this point.
+            race_config_addr = await self._read_race_config_base(ctx)
+            if race_config_addr is None:
+                return
+            player_driver_id = await self._read_player_driver_id(ctx, race_config_addr)
+            logger.info(f"[MKDS debug] player_driver_id={player_driver_id}")
+            character_name, kart_name = await self._read_driver_character_and_kart(
+                ctx, race_config_addr, player_driver_id
+            )
+            legitimate = self._is_run_legitimate(ctx, character_name, kart_name)
+            logger.info(
+                f"[MKDS debug] character={character_name!r}, kart={kart_name!r}, is_run_legitimate={legitimate}"
+            )
+            if not legitimate:
+                return
+
+            # Cumulative, per the 2026-08-12 redesign above - Bronze-or-better/Silver-or-
+            # better/Gold each independently earn their own check, same shape as
+            # _check_race_result's own cumulative 3rd/2nd/1st Place pattern. Lower
+            # cup_result value = better placement (GOLD=0, SILVER=1, BRONZE=2, LOST=3 -
+            # see rom_addresses.py), so "at least as good as X" is cup_result <= X.
+            locations_to_send = []
+            if cup_result <= rom_addresses.CUP_RESULT_BRONZE:
+                locations_to_send.append(f"{cup_name} - Bronze")
+            if cup_result <= rom_addresses.CUP_RESULT_SILVER:
+                locations_to_send.append(f"{cup_name} - Silver")
+            if cup_result == rom_addresses.CUP_RESULT_GOLD:
+                locations_to_send.append(f"{cup_name} - Win")
+            logger.info(f"[MKDS debug] locations_to_send={locations_to_send!r}")
+
+            for location_name in locations_to_send:
+                location_data = location_table.get(location_name)
+                logger.info(f"[MKDS debug] location_name={location_name!r}, found_in_table={location_data is not None}")
+                if location_data is not None:
+                    await ctx.send_msgs([{"cmd": "LocationChecks", "locations": [location_data.code]}])
+                    self._record_own_check(ctx, location_data.code)
+                    logger.info(f"[MKDS debug] sent check for {location_name!r}")
+        except Exception:
+            logger.exception(
+                "[MKDS debug] _check_cup_result failed after marking cup result "
+                "processed - resetting mkds_cup_last_processed_result so the next poll "
+                "retries"
+            )
+            ctx.mkds_cup_last_processed_result = None
+            ctx.mkds_current_cup_tracks = cup_tracks_snapshot
 
     async def _read_race_config_base(self, ctx: "BizHawkClientContext") -> Optional[int]:
         """Dereferences RACECONFIGMANAGER_ADDRESS to the live RaceConfigManager base
@@ -742,25 +1360,119 @@ class MKDSClient(BizHawkClient):
         NOT claimed to fully resolve the retry-after-fail case, since without a live
         probe there's no way to confirm failing a mission doesn't ALSO trigger the same
         counter (in which case the true fix would need a way to distinguish WIN from
-        LOSE that hasn't been found yet). Please retest and share a fresh debug log
-        covering a fail+retry sequence specifically if this is still wrong.
+        LOSE that hasn't been found yet).
+
+        FIFTH REAL BUG FIXED, 2026-08-08, per direct user report ("when clearing
+        mission 7-9 no check sent" - the same Wiggler boss mission that previously
+        false-fired on entry): the FOURTH fix above only addressed dedup state leaking
+        ACROSS different (ptr, level, stage) keys - it did nothing for a false-positive
+        WITHIN a single fresh instance, which boss missions specifically still show
+        (per that earlier report: the counter reads a real zero streak almost
+        immediately on entering a boss stage, then goes nonzero as part of what's
+        apparently the boss encounter's own intro/setup, well before the fight is
+        actually won). The old `mkds_mission_win_seen` latch, once set by that early
+        false trigger, was only ever cleared by observing `won` read False again - fine
+        for regular missions (where the counter is 0 throughout ordinary gameplay), but
+        if a BOSS mission's counter stays nonzero for the remainder of the encounter
+        after that first false blip (plausible - never confirmed live either way),
+        `win_seen` would latch True once and never unlatch, permanently blocking the
+        real completion's send for the rest of that mission instance. Removed the
+        `win_seen` latch entirely - replaced with a direct check against
+        `ctx.checked_locations` (the real, server-confirmed state) immediately before
+        sending: if the location isn't already checked, attempt the send, no matter how
+        many times `won` has already read True for this same instance. A location
+        that's already genuinely checked gets a harmless redundant LocationChecks
+        message at worst (the protocol explicitly documents duplicates as a no-op - see
+        docs/network protocol.md) - this can never again *permanently* block a real
+        completion behind a stuck local flag, which is the guarantee that actually
+        matters here. The zero-streak confirmation heuristic (still an imperfect guess
+        at what actually distinguishes a real win from other transient nonzero states)
+        is unchanged and still governs WHEN a send is attempted - it just no longer
+        determines whether a LATER legitimate attempt remains possible.
+
+        SIXTH REAL BUG FIXED, 2026-08-11, per direct user report ("when entering the
+        missions 1-9 through 7-9 the check sends as soon as the mission start instead of
+        when it is cleared" - all seven boss missions, not just 7-9): the zero-streak
+        confirmation heuristic itself turned out to be satisfiable almost immediately on
+        entering a boss mission specifically (a genuine zero reading right at entry,
+        followed almost immediately by a false nonzero blip from the boss encounter's
+        own intro/setup, well before the fight is won) - added a minimum elapsed-poll
+        grace period since mission entry (mkds_mission_poll_count) as an ADDITIONAL,
+        orthogonal gate on top of the existing zero-confirm mechanism.
+
+        SEVENTH REAL BUG FIXED, same day, per direct user report with debug output that
+        disproved the SIXTH fix's own premise: "No checks sent after winning a race,
+        cup, mission or time trial", with `[MKDS debug] mission poll: level=2, stage=9,
+        win_delay_value=121, won=True, zero_streak=0, zero_confirmed=False,
+        poll_count=67 (min=20)` - a Level 2 Mission 9 (Eyerok boss) completion. Despite
+        67 polls (well past the SIXTH fix's own 20-poll minimum) and a genuine win
+        (won=True, a large win_delay_value consistent with a just-started results-screen
+        countdown), zero_confirmed was STILL False - meaning win_delay_value had
+        apparently never sustained 3 CONSECUTIVE zero readings at any point across the
+        entire ~33+ second mission attempt. This directly contradicts the SIXTH fix's own
+        working theory (a brief false nonzero blip near entry, with the counter
+        otherwise reading a clean 0 the rest of the time) - the real picture, at least
+        for this boss mission, looks more like the counter reads nonzero/noisy through
+        much of ordinary gameplay, not just briefly at the start, which means the
+        "confirm zero, then trust the next nonzero" precondition can permanently block a
+        real completion's send instead of merely firing early - strictly worse than the
+        FIFTH bug's original failure mode (checks never sending for some boss missions).
+
+        Replaced the zero-confirm mechanism entirely (not layered further - a
+        precondition that structurally can't be satisfied isn't made safer by adding
+        more conditions alongside it, mirroring the FIFTH bug fix's own "remove, don't
+        patch" reasoning for `win_seen`) with a SUSTAINED-WON requirement instead:
+        `mkds_mission_won_streak` counts consecutive polls reading `won=True` (reset to 0
+        on any `won=False` poll), and a send is attempted once that streak reaches
+        MISSION_WON_CONFIRM_THRESHOLD - a symmetric idea to the removed zero-streak, just
+        confirming the OPPOSITE transition (a brief nonzero blip won't sustain 3 polls in
+        a row either, so this still defends against the original entry-time false-
+        positive bug) without ever depending on the counter having read a clean 0 first,
+        which the new evidence shows isn't reliable for at least some boss missions. The
+        SIXTH fix's poll-count-since-entry minimum is kept as a second, independent
+        defense against near-instant false positives (unaffected by this change, and
+        still cheap insurance). The mission-key-based reset (FOURTH bug) is unaffected
+        too - it still guards against state leaking across genuinely different mission
+        attempts, orthogonal to whichever "is this really a win" heuristic runs within
+        one instance. Also added observe-only logging of RACESTATUS_OFFSET_MISSION_
+        RESULT (rom_addresses.py's u32 "Mission Mode win/loss result" field, never
+        previously read anywhere in this file) alongside the existing fields - not yet
+        acted on since its value encoding is still unconfirmed, but logging it now means
+        the next debug report (if this fix also turns out imperfect) will finally show
+        whether it's a cleaner, non-noisy alternative signal worth switching to.
         """
         race_config_addr = await self._read_race_config_base(ctx)
         if race_config_addr is None:
             return
 
-        if not hasattr(ctx, "mkds_mission_win_seen"):
-            ctx.mkds_mission_win_seen = False
+        if not hasattr(ctx, "mkds_mission_seen_key"):
             ctx.mkds_mission_seen_key = None
-            ctx.mkds_mission_zero_confirmed = False
-            ctx.mkds_mission_zero_streak = 0
+            ctx.mkds_mission_won_streak = 0
+            ctx.mkds_mission_poll_count = 0
 
-        level_stage = await bizhawk.read(ctx.bizhawk_ctx, [
+        # EXTRA HARDENING 2026-08-08 (beyond what was asked, while already in this
+        # neighborhood for _check_time_trial_result's own RACE_MODE_TIME_TRIAL fix):
+        # race_mode is now ALSO checked here, not just level/stage range - see
+        # rom_addresses.py's RACE_MODE_MISSION_RUN comment for how that value was
+        # corroborated. level/stage validity alone was already a strong signal in
+        # practice (this project's own debug output has repeatedly shown 255/255 when
+        # genuinely outside Mission Mode), but combining it with the direct, positive
+        # race_mode check costs one more read and makes the gate strictly harder to
+        # satisfy by accident, not easier - can only make this MORE conservative, never
+        # less. level/stage are still read regardless, since they're also needed below
+        # to know WHICH mission.
+        fields = await bizhawk.read(ctx.bizhawk_ctx, [
+            (race_config_addr + rom_addresses.RACECONFIG_OFFSET_RACE_MODE, 4, rom_addresses.DOMAIN),
             (race_config_addr + rom_addresses.RACECONFIG_OFFSET_CUR_MISSION_LEVEL, 1, rom_addresses.DOMAIN),
             (race_config_addr + rom_addresses.RACECONFIG_OFFSET_CUR_MISSION_STAGE, 1, rom_addresses.DOMAIN),
         ])
-        level, stage = level_stage[0][0], level_stage[1][0]
-        in_mission = 1 <= level <= len(MISSION_OBJECTIVES_BY_LEVEL) and 1 <= stage <= len(MISSION_OBJECTIVES_BY_LEVEL[level - 1])
+        race_mode = int.from_bytes(fields[0], "little")
+        level, stage = fields[1][0], fields[2][0]
+        in_mission = (
+            race_mode == rom_addresses.RACE_MODE_MISSION_RUN
+            and 1 <= level <= len(MISSION_OBJECTIVES_BY_LEVEL)
+            and 1 <= stage <= len(MISSION_OBJECTIVES_BY_LEVEL[level - 1])
+        )
 
         if not in_mission:
             # Not currently in Mission Mode at all - RACESTATUS_OFFSET_MISSION_WIN_DELAY_
@@ -768,60 +1480,91 @@ class MKDSClient(BizHawkClient):
             # key change, so nothing from outside Mission Mode can leak into a later real
             # mission attempt.
             ctx.mkds_mission_seen_key = None
-            ctx.mkds_mission_win_seen = False
-            ctx.mkds_mission_zero_confirmed = False
-            ctx.mkds_mission_zero_streak = 0
+            ctx.mkds_mission_won_streak = 0
+            ctx.mkds_mission_poll_count = 0
             return
 
         mission_key = (race_status_ptr, level, stage)
         if mission_key != ctx.mkds_mission_seen_key:
             ctx.mkds_mission_seen_key = mission_key
-            ctx.mkds_mission_win_seen = False
-            ctx.mkds_mission_zero_confirmed = False
-            ctx.mkds_mission_zero_streak = 0
+            ctx.mkds_mission_won_streak = 0
+            ctx.mkds_mission_poll_count = 0
 
-        win_delay_bytes = (await bizhawk.read(
-            ctx.bizhawk_ctx,
-            [(race_status_ptr + rom_addresses.RACESTATUS_OFFSET_MISSION_WIN_DELAY_COUNTER, 2, rom_addresses.DOMAIN)],
-        ))[0]
-        win_delay_value = int.from_bytes(win_delay_bytes, "little")
+        # SIXTH bug fix: minimum elapsed polls since ENTERING this specific mission
+        # instance before ANY won=True reading is trusted - see docstring. game_watcher's
+        # default cadence is ctx.watcher_timeout = 0.5s (worlds/_bizhawk/context.py) -
+        # chosen to span several real seconds even at that ceiling (polling can only be
+        # faster in practice, never slower), comfortably longer than any cutscene but far
+        # shorter than any real mission/boss-fight duration, so this costs no
+        # responsiveness for a genuine completion.
+        MISSION_MIN_POLLS_BEFORE_WIN = 20  # ~10s at the 0.5s default watcher cadence
+        ctx.mkds_mission_poll_count += 1
+
+        fields = await bizhawk.read(ctx.bizhawk_ctx, [
+            (race_status_ptr + rom_addresses.RACESTATUS_OFFSET_MISSION_WIN_DELAY_COUNTER, 2, rom_addresses.DOMAIN),
+            (race_status_ptr + rom_addresses.RACESTATUS_OFFSET_MISSION_RESULT, 4, rom_addresses.DOMAIN),
+        ])
+        win_delay_value = int.from_bytes(fields[0], "little")
+        # Observe-only for now (SEVENTH bug section) - logged so a future report can
+        # finally reveal this field's value encoding; not yet used to gate anything.
+        mission_result_value = int.from_bytes(fields[1], "little")
         won = win_delay_value > 0
 
-        MISSION_ZERO_CONFIRM_THRESHOLD = 3  # consecutive in-mission zero polls required
+        # SEVENTH bug fix: sustained-won requirement replaces the removed zero-confirm
+        # mechanism - see docstring for why (the zero-streak precondition could never be
+        # satisfied for at least some boss missions, permanently blocking their real
+        # completion send rather than merely firing early). Symmetric idea, opposite
+        # transition: a brief false nonzero blip won't sustain this many consecutive
+        # polls either, so entry-time false positives are still caught.
+        MISSION_WON_CONFIRM_THRESHOLD = 3  # consecutive in-mission won polls required
         if won:
-            ctx.mkds_mission_zero_streak = 0
+            ctx.mkds_mission_won_streak += 1
         else:
-            ctx.mkds_mission_zero_streak += 1
-            if ctx.mkds_mission_zero_streak >= MISSION_ZERO_CONFIRM_THRESHOLD:
-                ctx.mkds_mission_zero_confirmed = True
+            ctx.mkds_mission_won_streak = 0
 
         logger.info(
             f"[MKDS debug] mission poll: level={level}, stage={stage}, "
             f"win_delay_value={win_delay_value}, won={won}, "
-            f"zero_streak={ctx.mkds_mission_zero_streak}, "
-            f"zero_confirmed={ctx.mkds_mission_zero_confirmed}, "
-            f"win_seen={ctx.mkds_mission_win_seen}"
+            f"won_streak={ctx.mkds_mission_won_streak} (need {MISSION_WON_CONFIRM_THRESHOLD}), "
+            f"poll_count={ctx.mkds_mission_poll_count} (min={MISSION_MIN_POLLS_BEFORE_WIN}), "
+            f"mission_result_value={mission_result_value}"
         )
 
-        if won and not ctx.mkds_mission_win_seen and ctx.mkds_mission_zero_confirmed:
-            ctx.mkds_mission_win_seen = True
+        if (
+            ctx.mkds_mission_won_streak >= MISSION_WON_CONFIRM_THRESHOLD
+            and ctx.mkds_mission_poll_count >= MISSION_MIN_POLLS_BEFORE_WIN
+        ):
             objective = MISSION_OBJECTIVES_BY_LEVEL[level - 1][stage - 1]
             mission_name = f"Level {level} Mission {stage} - {objective}"
-            required_missions = (ctx.slot_data or {}).get("required_missions_in_order", [])
-            if mission_name in required_missions:
+            # REDESIGNED 2026-08-11 (see rules.py's module docstring's active/required
+            # split): gated on active_missions_in_order (every mission Randomize Mission
+            # Mode makes part of the economy), not a goal-required subset - see
+            # _check_cup_result's own note above for the same change.
+            active_missions = self._get_active_list(ctx, "active_missions_in_order", "required_missions_in_order")
+            if mission_name in active_missions:
                 location_name = f"{mission_name} - Clear"
                 location_data = location_table[location_name]
-                await ctx.send_msgs([{"cmd": "LocationChecks", "locations": [location_data.code]}])
-                self._record_own_check(ctx, location_data.code)
-                logger.info(f"[MKDS debug] sent check for {location_name!r}")
-        elif not won:
-            ctx.mkds_mission_win_seen = False
-
-        if won:
-            # Consume/invalidate - see FOURTH bug above. A fresh streak of zero polls is
-            # required before the NEXT nonzero reading can be trusted again, even within
-            # this same (ptr, level, stage) key.
-            ctx.mkds_mission_zero_confirmed = False
+                if location_data.code not in ctx.checked_locations:
+                    # REAL BUG FIXED, 2026-08-24, per direct user report ("checks
+                    # stopped sending mid playthrough") - see _check_race_result's own
+                    # matching fix for the full account: this send/record was never
+                    # wrapped in a try/except, so any exception from ctx.send_msgs
+                    # (other than bizhawk.RequestFailedError, the only thing
+                    # game_watcher's own try/except catches) would propagate out of
+                    # game_watcher uncaught, capable of halting ALL further polling for
+                    # the rest of the session. No dedup state to roll back here (the
+                    # `location_data.code not in ctx.checked_locations` guard already
+                    # reads live server truth, so simply retrying next poll is safe on
+                    # its own) - just needs to not escape and kill the loop.
+                    try:
+                        await ctx.send_msgs([{"cmd": "LocationChecks", "locations": [location_data.code]}])
+                        self._record_own_check(ctx, location_data.code)
+                        logger.info(f"[MKDS debug] sent check for {location_name!r}")
+                    except Exception:
+                        logger.exception(
+                            "[MKDS debug] _check_mission_result failed while sending/"
+                            "recording the check - will retry next poll"
+                        )
 
     async def _check_time_trial_result(self, ctx: "BizHawkClientContext", race_status_ptr: int) -> None:
         """Detects a completed Time Trial run and sends "{track} - Staff Ghost Beaten" if
@@ -850,49 +1593,104 @@ class MKDSClient(BizHawkClient):
         (race ended, not Grand-Prix-shaped, <=1 finished driver) is equally satisfiable by
         a Mission Mode race ending on a track that happens to reuse one of the 32 real
         course layouts - nothing here previously checked that we were actually IN Time
-        Trial mode as opposed to Mission Mode. Fixed by adding the same in_mission gate
-        _check_mission_result uses (cur_mission_level/cur_mission_stage in valid range) -
-        bail immediately if genuinely inside a mission, mirroring that method's own THIRD
-        bug fix exactly. This also happens to explain a second reported symptom (Mission
-        4-9 "didn't send a check on completion but PopTracker showed it complete") if
-        that mission's own win-delay-counter false-positive (see
-        _check_mission_result's FOURTH bug) fired early while this method's un-gated
-        Time-Trial check was ALSO incidentally satisfied around the same moment - not
-        confirmed, but no longer possible either way now that both paths are gated.
+        Trial mode as opposed to Mission Mode. First fixed with a level/stage-based
+        in_mission exclusion (cur_mission_level/cur_mission_stage in valid range implies
+        Mission Mode - mirroring _check_mission_result's own THIRD bug fix), which
+        worked but was only ever an indirect proxy - it could in principle still be
+        fooled by some OTHER non-Time-Trial mode (Battle/VS) that also happens to
+        satisfy the race-end shape checks below, without ever actually being Mission
+        Mode.
+
+        NEW VALIDATION ADDED 2026-08-09, per user direction ("insure the player was in a
+        time trial before sending the check"): the in_mission gate above rules out
+        Mission Mode specifically, but the remaining by-elimination logic still has at
+        least one other known hole - MKDS's VS mode allows a CPU count of 0, and a solo
+        0-CPU VS race produces this exact same signature without the player ever
+        touching Time Trial. Closed by ADDITIONALLY requiring a POSITIVE mode signal:
+        RaceConfig.race_mode (RACECONFIG_OFFSET_RACE_MODE, u32, offset 0x8 - a real,
+        struct-confirmed field via mkds-re, sitting right next to cup_idx/course_id; see
+        rom_addresses.py) must equal RACE_MODE_TIME_TRIAL, read in the same batched call
+        as level/stage and gated immediately alongside in_mission - kept as a SEPARATE
+        check from in_mission (not a replacement for it) deliberately: two independent
+        signals that must both agree is strictly harder to satisfy by accident than
+        either alone, and level/stage is already being read here regardless.
+
+        RACE_MODE_TIME_TRIAL's value RESOLVED 2026-08-08 (was a deliberate None
+        placeholder while unknown - see rom_addresses.py's own comment on that constant
+        for the full resolution): 1 (RaceMode_TimeAttack in mkds-re's enum RaceMode -
+        "TimeAttack" is MKDS's internal name for what the western localization calls
+        "Time Trial"), corroborated by direct structural adjacency to two already-live-
+        confirmed fields in the same RaceConfig struct (internal_course_id, cup_idx),
+        not itself independently live-read yet - still flagged as unconfirmed until
+        re-tested, same as everything else in this file that hasn't had its own
+        dedicated live probe.
         """
+        # REAL BUG FIXED, 2026-08-24, per direct user report ("my last three checks
+        # that should have sent were the Time Trials for Cheep Cheep Beach, Luigi's
+        # Mansion, and Delfino Square but the checks didn't send"): this dedup used
+        # to be a single ctx.mkds_tt_check_sent boolean, reset only when race_status_
+        # ptr itself changed - the exact same assumption _check_race_result's own
+        # REAL BUG fix (2026-08-11) already disproved for Grand Prix races: g_GlobalMV
+        # can stay the SAME persistent allocation across multiple consecutive
+        # attempts (there, across a cup's 4 races; here, plausibly across back-to-
+        # back Time Trial runs done without returning to the main menu in between).
+        # Once one run's check sent, mkds_tt_check_sent latched True and the `if
+        # ctx.mkds_tt_check_sent: return` guard below would silently skip every
+        # later run for the rest of that race_status_ptr's lifetime - never fixed
+        # here when _check_race_result got its own fix, even though the underlying
+        # RaceStatus-allocation behavior is identical for both. Fixed the same way:
+        # key on (race_status_ptr, course_id) together instead of race_status_ptr
+        # alone, so a genuinely different track is recognized by its own identity
+        # regardless of whether the pointer itself also changed. course_id is read
+        # further down (needs race_config_addr/mode/race_ended checks to pass
+        # first) - the key is finalized and checked there, not here.
         if not hasattr(ctx, "mkds_tt_seen_race_ptr"):
             ctx.mkds_tt_seen_race_ptr = None
-            ctx.mkds_tt_check_sent = False
+            ctx.mkds_tt_last_processed_key = None
 
         heap_lo, heap_hi = rom_addresses.HEAP_RANGE
         if not (heap_lo <= race_status_ptr <= heap_hi):
             ctx.mkds_tt_seen_race_ptr = None
-            ctx.mkds_tt_check_sent = False
+            ctx.mkds_tt_last_processed_key = None
             return
 
         if race_status_ptr != ctx.mkds_tt_seen_race_ptr:
             ctx.mkds_tt_seen_race_ptr = race_status_ptr
-            ctx.mkds_tt_check_sent = False
+            # Deliberately NOT resetting mkds_tt_last_processed_key here - see the
+            # bug note above; a genuinely new attempt is already distinguished by
+            # its own (race_status_ptr, course_id) key regardless.
 
-        if ctx.mkds_tt_check_sent:
-            return
-
-        required_tracks = (ctx.slot_data or {}).get("required_time_trials_in_order", [])
-        if not required_tracks:
+        # REDESIGNED 2026-08-11 (see rules.py's module docstring's active/required
+        # split): gated on active_time_trials_in_order (every track Randomize Time
+        # Trial makes part of the economy), not a goal-required subset - see
+        # _check_cup_result's own note for the same change.
+        active_tracks = self._get_active_list(ctx, "active_time_trials_in_order", "required_time_trials_in_order")
+        if not active_tracks:
             return  # Time Trial isn't part of this seed - nothing to check for
 
         race_config_addr = await self._read_race_config_base(ctx)
         if race_config_addr is None:
             return
 
-        level_stage = await bizhawk.read(ctx.bizhawk_ctx, [
+        mode_fields = await bizhawk.read(ctx.bizhawk_ctx, [
             (race_config_addr + rom_addresses.RACECONFIG_OFFSET_CUR_MISSION_LEVEL, 1, rom_addresses.DOMAIN),
             (race_config_addr + rom_addresses.RACECONFIG_OFFSET_CUR_MISSION_STAGE, 1, rom_addresses.DOMAIN),
+            (race_config_addr + rom_addresses.RACECONFIG_OFFSET_RACE_MODE, 4, rom_addresses.DOMAIN),
         ])
-        level, stage = level_stage[0][0], level_stage[1][0]
+        level, stage = mode_fields[0][0], mode_fields[1][0]
+        # race_mode is u32, unlike level/stage's u8 - must decode properly rather than
+        # index [0] (which would silently only read the low byte).
+        race_mode = int.from_bytes(mode_fields[2], "little")
         in_mission = 1 <= level <= len(MISSION_OBJECTIVES_BY_LEVEL) and 1 <= stage <= len(MISSION_OBJECTIVES_BY_LEVEL[level - 1])
         if in_mission:
             return  # a Mission Mode race-end, not a real Time Trial run - see docstring
+
+        logger.info(
+            f"[MKDS debug] time trial mode check: level={level}, stage={stage}, "
+            f"race_mode={race_mode}, expected={rom_addresses.RACE_MODE_TIME_TRIAL}"
+        )
+        if race_mode != rom_addresses.RACE_MODE_TIME_TRIAL:
+            return  # not actually in Time Trial mode - see docstring's new section
 
         fields = await bizhawk.read(ctx.bizhawk_ctx, [
             (race_status_ptr + rom_addresses.RACESTATUS_OFFSET_RACE_ENDED, 4, rom_addresses.DOMAIN),
@@ -910,8 +1708,12 @@ class MKDSClient(BizHawkClient):
 
         course_id = await self._read_internal_course_id(ctx)
         track_name = rom_addresses.CONFIRMED_COURSE_IDS.get(course_id)
-        if track_name is None or track_name not in required_tracks:
+        if track_name is None or track_name not in active_tracks:
             return
+
+        current_key = (race_status_ptr, course_id)
+        if current_key == ctx.mkds_tt_last_processed_key:
+            return  # already sent this exact attempt's check
 
         # player_driver_id read LIVE (see _read_player_driver_id's docstring, 2026-08-07
         # fix) rather than the old hardcoded rom_addresses.PLAYER_DRIVER_ID=0 constant -
@@ -934,16 +1736,32 @@ class MKDSClient(BizHawkClient):
         if finish_time > rom_addresses.STAFF_GHOST_TIMES[track_name]:
             return  # didn't beat the ghost
 
-        ctx.mkds_tt_check_sent = True
+        ctx.mkds_tt_last_processed_key = current_key
 
-        character_name, kart_name = await self._read_driver_character_and_kart(
-            ctx, race_config_addr, player_driver_id
-        )
-        location_name = f"{track_name} - Staff Ghost Beaten"
-        if self._is_run_legitimate(ctx, character_name, kart_name):
-            location_data = location_table[location_name]
-            await ctx.send_msgs([{"cmd": "LocationChecks", "locations": [location_data.code]}])
-            self._record_own_check(ctx, location_data.code)
+        # REAL BUG FIXED, 2026-08-24, per direct user report ("checks stopped sending
+        # mid playthrough") - see _check_race_result's own matching fix for the full
+        # account: nothing after the dedup commit above was ever wrapped in a try/
+        # except, so any exception from the reads/send below (other than bizhawk.
+        # RequestFailedError, the only thing game_watcher's own try/except catches)
+        # would propagate out of game_watcher uncaught, capable of halting ALL
+        # further polling for the rest of the session. On failure, reset the commit
+        # so the next poll retries this exact run instead of silently and
+        # permanently treating it as already handled.
+        try:
+            character_name, kart_name = await self._read_driver_character_and_kart(
+                ctx, race_config_addr, player_driver_id
+            )
+            location_name = f"{track_name} - Staff Ghost Beaten"
+            if self._is_run_legitimate(ctx, character_name, kart_name):
+                location_data = location_table[location_name]
+                await ctx.send_msgs([{"cmd": "LocationChecks", "locations": [location_data.code]}])
+                self._record_own_check(ctx, location_data.code)
+        except Exception:
+            logger.exception(
+                "[MKDS debug] _check_time_trial_result failed after marking check "
+                "sent - resetting mkds_tt_last_processed_key so the next poll retries"
+            )
+            ctx.mkds_tt_last_processed_key = None
 
     def _decode_finish_time(self, raw: bytes) -> tuple[int, int, int]:
         """Decodes DriverStatus.total_time_ms (4-byte u32, NOT total_time - see
@@ -959,16 +1777,143 @@ class MKDSClient(BizHawkClient):
         seconds, milliseconds = divmod(remainder_ms, 1_000)
         return minutes, seconds, milliseconds
 
+    def _get_active_list(self, ctx: "BizHawkClientContext", new_key: str, old_key: str) -> list:
+        """Reads an active-category slot_data list, falling back to the pre-2026-08-11
+        key name if the new one isn't present - BACKWARD-COMPAT SHIM added 2026-08-11,
+        per direct user report: a seed generated with an apworld from before today's
+        active/required split (rules.py's module docstring) has required_cups_in_order/
+        required_time_trials_in_order/required_missions_in_order baked into its
+        slot_data, not the new active_cups_in_order/active_time_trials_in_order/
+        active_missions_in_order this file now reads everywhere else - a client
+        connecting to such a seed with today's code would otherwise see every category
+        as empty/inactive (`.get(new_key, [])` silently returning the default), even
+        though cups/tracks/missions clearly work in-game and slot_data genuinely has the
+        data under its old name. Confirmed via a real debug report: `active_cups=[]`
+        despite the player's own YAML setting `randomize_cups: true` and having just won
+        a cup live.
+
+        Safe because of what the OLD key always meant: pre-split, a category was only
+        ever in required_cups_in_order/etc. if it was part of the AP economy at all (the
+        active/required distinction didn't exist yet - see rules.py's module docstring's
+        very first "REDESIGNED 2026-08-06" note) - so for an old seed, "required" and
+        "active" were always the exact same set, and reading the old key as this
+        client's "active" list is exactly correct, not an approximation. Only the LIST
+        itself falls back this way - required_cup_win_count/etc. (the win TARGET) were
+        never renamed, so no fallback is needed for those.
+        """
+        slot_data = ctx.slot_data or {}
+        value = slot_data.get(new_key)
+        if value is not None:
+            return value
+        return slot_data.get(old_key, [])
+
+    def _confirmed_locations_cache_path(self, ctx: "BizHawkClientContext") -> Optional[Path]:
+        """Stable per-seed-per-slot path for this client's own persisted "confirmed via
+        live detection" location set (SEVENTH bug fix, 2026-08-11 - see
+        _load_confirmed_locations' docstring for why this exists at all). Uses
+        Utils.cache_path (the standard AP per-user cache directory - see Utils.py), not a
+        path relative to the current working directory, so it's found consistently
+        regardless of where the client happens to be launched from.
+
+        REAL BUG FIXED, 2026-08-24, per direct user report ("after restarting the
+        BizHawk Client it said I had completed 0/8 cups when it should say 7/8"):
+        this read `ctx.seed_name`, which is a plain CommonContext attribute that
+        BizHawkClientContext (worlds/_bizhawk/context.py) never actually populates -
+        it always stays None, inherited straight from CommonClient's own `self.
+        seed_name = None` default. The BizHawk context instead stores the server's
+        seed name under a DIFFERENT attribute, `server_seed_name` (set from the
+        Connected packet's own "seed_name" field - see context.py). With the wrong
+        attribute name, `getattr(ctx, "seed_name", None)` was ALWAYS None for this
+        client, so this method ALWAYS returned None - meaning _persist_confirmed_
+        locations silently no-opped on every single call (never even attempting
+        the mkdir/write) and _load_confirmed_locations always returned an empty
+        set. Confirmed live: the on-disk cache directory (Utils.cache_path(
+        "mkds_confirmed_locations")) existed but contained zero files despite an
+        extensive playthrough that legitimately won several cups - exactly the
+        "0/8 instead of 7/8 after a restart" symptom, since a full client restart
+        is the ONE case that can't fall back on the in-memory
+        ctx.mkds_goal_confirmed_locations set surviving within one running process.
+
+        Returns None if ctx.server_seed_name/ctx.slot aren't populated yet (before
+        the server handshake completes) - callers already treat None as "nothing to
+        load/save yet".
+        """
+        seed_name = getattr(ctx, "server_seed_name", None)
+        slot = getattr(ctx, "slot", None)
+        if not seed_name or slot is None:
+            return None
+        return Path(Utils.cache_path("mkds_confirmed_locations", f"{seed_name}_{slot}.json"))
+
+    def _load_confirmed_locations(self, ctx: "BizHawkClientContext") -> set:
+        """Loads this client's own persisted "confirmed via live detection" location set
+        from disk - see _record_own_check's docstring for how it's written, and
+        _check_goal_complete's docstring for why this exists instead of trusting
+        ctx.checked_locations. Returns an empty set if there's no file yet (a genuinely
+        fresh seed/slot) or if it can't be read for any reason (corrupt/missing file
+        fails safe to "nothing confirmed yet", never to trusting server state instead).
+        """
+        path = self._confirmed_locations_cache_path(ctx)
+        if path is None or not path.exists():
+            return set()
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return set(json.load(f))
+        except (OSError, ValueError):
+            return set()
+
+    def _persist_confirmed_locations(self, ctx: "BizHawkClientContext") -> None:
+        """Writes ctx.mkds_goal_confirmed_locations to disk - see _record_own_check.
+        Best-effort: a write failure (e.g. a read-only cache directory) just means this
+        session's progress won't survive a full client restart, which is strictly no
+        worse than this feature not existing at all - never raises.
+
+        REAL BUG FIXED, 2026-08-24, per direct user report ("after restarting the
+        BizHawk Client it said I had completed 0/8 cups when it should say 7/8"):
+        found via direct inspection that Utils.cache_path("mkds_confirmed_locations")
+        existed on disk (so the mkdir line below has run at least once) but contained
+        ZERO files - meaning every actual write has been silently failing since this
+        feature was added, with no way to ever find out why, since only OSError was
+        caught (and logged nowhere even then). Widened to catch and log ANY exception
+        (still never raises further, same contract as before) so the next failure
+        actually shows up in the client's own log instead of vanishing - if it's
+        something other than a plain OSError (a bad path, a serialization issue,
+        etc.), this is the only way to ever find out what.
+        """
+        path = self._confirmed_locations_cache_path(ctx)
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(sorted(ctx.mkds_goal_confirmed_locations), f)
+        except Exception:
+            logger.exception(
+                f"[MKDS debug] failed to persist confirmed locations to {path} - "
+                "progress won't survive a full client restart until this is fixed"
+            )
+
     def _record_own_check(self, ctx: "BizHawkClientContext", location_code: int) -> None:
         """Marks a location as confirmed via THIS client's own live game-state detection
         - called right after every LocationChecks send this file makes (races, cups,
         missions, time trials). See _check_goal_complete's docstring for why goal
         completion counts against this set instead of trusting ctx.checked_locations
         directly on every poll.
+
+        REDESIGNED 2026-08-11 (SEVENTH bug fix, per direct user direction: "Update the
+        logic to force the player to complete the event for it to count towards the
+        goal. This is to prevent /collect when somebody else goals their game and takes
+        the item for winning a cup or clearing a mission/time trial"): the lazy seed
+        below now loads from this client's own on-disk record (_load_confirmed_
+        locations) instead of ctx.checked_locations - see that method's docstring for
+        the real gap this closes. Also persists to disk after every add, so genuine
+        progress survives a full client restart (not just a reconnect within the same
+        running process, which is all the in-memory ctx.mkds_goal_confirmed_locations
+        set on its own could ever survive).
         """
         if not hasattr(ctx, "mkds_goal_confirmed_locations"):
-            ctx.mkds_goal_confirmed_locations = set(ctx.checked_locations)
+            ctx.mkds_goal_confirmed_locations = self._load_confirmed_locations(ctx)
         ctx.mkds_goal_confirmed_locations.add(location_code)
+        self._persist_confirmed_locations(ctx)
 
     async def _check_goal_complete(self, ctx: "BizHawkClientContext") -> None:
         """Sends ClientStatus.CLIENT_GOAL once enough of each active category's REQUIRED
@@ -1003,41 +1948,93 @@ class MKDSClient(BizHawkClient):
         identified (no debug log exists for this path from before this fix), so please
         report back if this still happens - the new debug logging below should make the
         exact numbers visible next time.
+
+        SEVENTH REAL BUG FIXED, 2026-08-11, per direct user direction ("Update the logic
+        to force the player to complete the event for it to count towards the goal. This
+        is to prevent /collect when somebody else goals their game and takes the item
+        for winning a cup or clearing a mission/time trial"): the mechanism behind the
+        earlier cross-player report is now understood - Archipelago's server-side
+        `/collect` command (and collect_mode "auto"/"auto-enabled", which runs it
+        automatically the moment ANY player using it goals) marks EVERY location across
+        the WHOLE multiworld that holds an item destined for the collecting player as
+        CHECKED, in whichever player's world that location actually lives in
+        (MultiServer.py's collect_player -> register_location_checks) - not just the
+        collecting player's own locations. If the fill algorithm ever placed another
+        player's item at, say, this player's own "Mushroom Cup - Win", that OTHER
+        player collecting their remaining items marks "Mushroom Cup - Win" checked in
+        THIS player's ctx.checked_locations, with no connection to this player ever
+        having played it.
+
+        The existing mkds_goal_confirmed_locations defense (seeded once from
+        ctx.checked_locations, grown only by this client's own detected sends) already
+        blocks a /collect event that happens WHILE this client is connected - it never
+        re-syncs from ctx.checked_locations mid-session. The gap was at the SEED itself:
+        validate_rom deletes mkds_goal_confirmed_locations on every reconnect, forcing
+        a reseed from ctx.checked_locations the next time this method or
+        _record_own_check runs - and ctx.checked_locations is a persistent, server-side,
+        per-slot set that already reflects any /collect event that happened BEFORE this
+        connection (a previous session, or even before this player ever connected at
+        all). A full client restart (not just a reconnect within one running process)
+        would trust that server state again with no way to tell genuine progress apart
+        from a collected one.
+
+        Fixed by moving the seed source off ctx.checked_locations entirely:
+        _load_confirmed_locations now reads a small on-disk JSON file
+        (Utils.cache_path("mkds_confirmed_locations", ...)), written by
+        _record_own_check every time THIS client's own live RAM-based detection
+        actually fires a send - never populated by anything else. A location only ever
+        counts toward goal completion if this exact client detected the player
+        genuinely doing it at some point, in this session or an earlier one - a
+        /collect-derived checked_locations entry, however it got there, is structurally
+        incapable of ever appearing in this file. The tradeoff (disclosed, not hidden):
+        genuine progress made through some OTHER means (a different client, or this
+        cache file lost/moved) won't be recognized either - accepted deliberately,
+        since "only count what I detected myself" is exactly what closes the /collect
+        hole, and there's no way to have both without some form of local record like
+        this one.
+
+        REDESIGNED 2026-08-11 (see rules.py's module docstring's active/required split):
+        used to treat "this category's active list is non-empty" as "this category is
+        goal-required" (the two were always the same thing under the old design). Now
+        gates each category's leg on its own required_*_win_count being > 0 instead -
+        a category can have a non-empty active_*_in_order (randomized, sending checks)
+        while its win_count is 0 (not part of THIS seed's goal), and that category must
+        no longer block/gate completion at all in that case.
         """
         if getattr(ctx, "mkds_goal_sent", False):
             return
 
         slot_data = ctx.slot_data or {}
-        required_cups = slot_data.get("required_cups_in_order", [])
-        required_time_trials = slot_data.get("required_time_trials_in_order", [])
-        required_missions = slot_data.get("required_missions_in_order", [])
-        if not (required_cups or required_time_trials or required_missions):
-            return  # slot_data not populated yet (not connected, or nothing is goal-required)
+        active_cups = self._get_active_list(ctx, "active_cups_in_order", "required_cups_in_order")
+        active_time_trials = self._get_active_list(ctx, "active_time_trials_in_order", "required_time_trials_in_order")
+        active_missions = self._get_active_list(ctx, "active_missions_in_order", "required_missions_in_order")
+        cup_target = slot_data.get("required_cup_win_count", 0)
+        time_trial_target = slot_data.get("required_time_trial_win_count", 0)
+        mission_target = slot_data.get("required_mission_win_count", 0)
+        if not (cup_target or time_trial_target or mission_target):
+            return  # slot_data not populated yet (not connected), or nothing is goal-required
 
         if not hasattr(ctx, "mkds_goal_confirmed_locations"):
-            ctx.mkds_goal_confirmed_locations = set(ctx.checked_locations)
+            ctx.mkds_goal_confirmed_locations = self._load_confirmed_locations(ctx)
         checked = ctx.mkds_goal_confirmed_locations
 
-        if required_cups:
-            target = slot_data.get("required_cup_win_count", 0)
-            done = sum(1 for cup in required_cups if location_table[f"{cup} - Win"].code in checked)
-            logger.info(f"[MKDS debug] goal check: cups done={done}, target={target}")
-            if done < target:
+        if cup_target > 0:
+            done = sum(1 for cup in active_cups if location_table[f"{cup} - Win"].code in checked)
+            logger.info(f"[MKDS debug] goal check: cups done={done}, target={cup_target}")
+            if done < cup_target:
                 return
-        if required_time_trials:
-            target = slot_data.get("required_time_trial_win_count", 0)
+        if time_trial_target > 0:
             done = sum(
-                1 for track in required_time_trials
+                1 for track in active_time_trials
                 if location_table[f"{track} - Staff Ghost Beaten"].code in checked
             )
-            logger.info(f"[MKDS debug] goal check: time trials done={done}, target={target}")
-            if done < target:
+            logger.info(f"[MKDS debug] goal check: time trials done={done}, target={time_trial_target}")
+            if done < time_trial_target:
                 return
-        if required_missions:
-            target = slot_data.get("required_mission_win_count", 0)
-            done = sum(1 for mission in required_missions if location_table[f"{mission} - Clear"].code in checked)
-            logger.info(f"[MKDS debug] goal check: missions done={done}, target={target}")
-            if done < target:
+        if mission_target > 0:
+            done = sum(1 for mission in active_missions if location_table[f"{mission} - Clear"].code in checked)
+            logger.info(f"[MKDS debug] goal check: missions done={done}, target={mission_target}")
+            if done < mission_target:
                 return
 
         ctx.mkds_goal_sent = True

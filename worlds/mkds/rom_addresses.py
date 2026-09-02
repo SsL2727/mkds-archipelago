@@ -253,7 +253,7 @@ MISSIONS_PER_LEVEL = 9  # locations.py's MISSIONS_PER_LEVEL already matches this
 # guessing), and "which character/kart is each driver using".
 RACECONFIG_OFFSET_INTERNAL_COURSE_ID = 0x0    # u32
 RACECONFIG_OFFSET_CUP_IDX = 0x4               # u32
-RACECONFIG_OFFSET_RACE_MODE = 0x8             # u32
+RACECONFIG_OFFSET_RACE_MODE = 0x8             # u32 - enum RaceMode, see RACE_MODE_* below
 RACECONFIG_OFFSET_DISPLAY_MODE = 0xC          # u32
 RACECONFIG_OFFSET_CC_TYPE = 0x10              # u32 - 0/1/2 = 50/100/150cc (exact mapping TBD)
 RACECONFIG_OFFSET_CPU_MODE = 0x14             # u32
@@ -268,6 +268,28 @@ RACECONFIG_OFFSET_PLAYER_DRIVER_ID = 0x62     # u8 - AUTHORITATIVE "which driver
 # the player" - once RaceConfig's live address is known, read this instead of trusting the
 # PLAYER_DRIVER_ID=0 guess above.
 RACECONFIG_OFFSET_RACER_ENTRIES = 0x68        # DriverConfig[8], 0x30 bytes each - see below
+
+# enum RaceMode (mkds-re, re-export/include/mkds-eu-types.h line ~224) - what
+# RACECONFIG_OFFSET_RACE_MODE actually holds. Not itself independently live-read yet,
+# but corroborated by direct structural adjacency, not just a bare header lookup: struct
+# RaceConfig (same header, line ~8030) lays out internal_course_id (offset 0x0),
+# cup_idx (0x4), THEN race_mode (0x8) - the first two of those three offsets are
+# already independently live-confirmed elsewhere in this file (RACECONFIG_OFFSET_
+# INTERNAL_COURSE_ID/RACECONFIG_OFFSET_CUP_IDX), so race_mode sitting immediately after
+# them in the SAME struct at the offset this file already uses is strong evidence this
+# is the right field, not a coincidentally-similarly-named one from a different struct.
+# "TimeAttack" is MKDS's internal name for what the western localization calls "Time
+# Trial" (Instructions.txt/this project's own naming) - confirmed by cross-reference,
+# not guessed: RaceMode_MissionRun=4 lines up exactly with cur_mission_level/
+# cur_mission_stage (RACECONFIG_OFFSET_CUR_MISSION_LEVEL/_STAGE below) only being
+# meaningful during Mission Mode, the one case this project has already separately,
+# empirically confirmed via live debug output (see client.py's _check_mission_result).
+RACE_MODE_GRAND_PRIX = 0    # RaceMode_GrandPrix
+RACE_MODE_TIME_TRIAL = 1    # RaceMode_TimeAttack
+RACE_MODE_BATTLE = 2        # RaceMode_Battle
+RACE_MODE_VS = 3            # RaceMode_VS
+RACE_MODE_MISSION_RUN = 4   # RaceMode_MissionRun
+RACE_MODE_NET = 5           # RaceMode_Net
 
 DRIVERCONFIG_SIZE = 0x30
 DRIVERCONFIG_OFFSET_CHARACTER_ID = 0x0        # u32 - which character driver N is using
@@ -443,6 +465,23 @@ COURSE_ID_ORDERED_TABLE_ADDRESS = 0x02154128  # g_InternalCourseIdOrderedTable[3
 # global_rank plausibility check right after is the real data-validity gate. Not yet
 # re-verified against a second live cup completion - flagging honestly rather than
 # claiming more confidence than a single fix-without-a-retest earns.
+#
+# SUPERSEDED 2026-08-12, per direct user direction to check mkds-re directly ("look
+# through the data mine") after cup checks were STILL not sending despite every fix
+# above: this address was NEVER actually a confirmed mkds-re symbol. Searching
+# re-export/include/mkds-eu.h for "0x0217B200" (or anything nearby) finds NOTHING at
+# that exact address - it falls in a gap between two real documented globals,
+# g_BankEgg1MapObject (0x0217B164) and g_Shine16MapObject (0x0217B224), surrounded on
+# every other side by StructMapObject* pointers for unrelated map decoration props (eggs,
+# cows, a Basabasa, an iron ball, a Shine) - nothing resembling trophy/cup-result data
+# anywhere near it. The original "live confirmation" (2026-08-04, Mushroom Cup, 1st
+# place: cup_idx read 0, player_global_rank read 0) is now understood to have been the
+# EXACT SAME trap that later fooled TROPHYRESULT_OFFSET_CUP_IDX's own "confirmation"
+# below - testing only the one case (cup 0, rank 0) where "reading actual data" and
+# "reading zeroed/garbage memory" are indistinguishable. This constant and the two
+# TROPHYRESULT_OFFSET_* below it are being kept, unused, for historical reference only -
+# client.py no longer reads any of them. See GLOBAL_M_POINTER_ADDRESS below for the
+# confirmed replacement.
 GLOBAL_TROPHY_RESULT_POINTER_ADDRESS = 0x0217B200
 
 # StructTrophyResult (0x124 bytes, mkds-re) - only the first two fields are needed.
@@ -455,6 +494,34 @@ TROPHYRESULT_OFFSET_CUP_IDX = 0x0             # u16 - DO NOT USE to identify whi
 # from RaceConfig (RACECONFIG_OFFSET_CUP_IDX below) instead, via the same race_config_addr
 # already relied on there for character/kart legitimacy at that exact moment.
 TROPHYRESULT_OFFSET_PLAYER_GLOBAL_RANK = 0x2  # u16 - overall GP standing, 0-7 (0 = 1st). Confirmed live: read 0 for a real 1st-place finish.
+
+# --- Cup trophy result, TAKE TWO (StructM, mkds-re) - a REAL confirmed symbol -----------
+# Neither RaceConfig (0x1E8 bytes, struct-dumped in full above) nor RaceStatus (0x524
+# bytes, struct-dumped in full near RACESTATUS_OFFSET_* below) has ANY field resembling
+# an overall cup/GP result - both are per-race SETUP/live-state, not the higher-level
+# "how did the whole 4-race cup turn out" data. That data lives in StructM instead (0x60
+# bytes, mkds-re) - a 2-player-aware results/ending-screen controller: PlayerGfxData
+# player/player2 (0x0/0x1C, split-screen GFX), a StructN* and OamBuffer* (0x38/0x3C, this
+# screen's own render targets - InstanceStructM's own signature takes exactly these two
+# as constructor args, confirming StructM is heap-allocated fresh per screen instance,
+# same pattern as RaceConfigManager/RaceStatus), THEN some_cup_idx/gp_rank/player_global_
+# rank (0x40/0x44/0x48), THEN common_bmg_ptr/secret_bmg_ptr/unlocked_secret_flags
+# (0x4C/0x50/0x58 - on-screen message text and character/kart unlock-notification state).
+# This field cluster is exactly "the trophy ceremony + any unlock popup", not a vaguely-
+# related coincidence.
+#
+# g_GlobalM (EU 0x02174E20): confirmed real extern symbol (mkds-eu.h) - a static pointer
+# to the live StructM instance, same pointer convention as g_GlobalMV/g_RaceConfigManager
+# (dereference this address to get StructM's base; it is NOT StructM itself).
+GLOBAL_M_POINTER_ADDRESS = 0x02174E20
+STRUCTM_OFFSET_CUP_IDX = 0x40             # u32 - which cup this ceremony is for (0-7)
+STRUCTM_OFFSET_GP_RANK = 0x44             # u32 - meaning vs player_global_rank not yet distinguished live; not read
+STRUCTM_OFFSET_PLAYER_GLOBAL_RANK = 0x48  # u32 - overall GP standing, 0-7 (0 = 1st) - same
+# semantics as the old (unreliable) TROPHYRESULT_OFFSET_PLAYER_GLOBAL_RANK, now read from
+# a confirmed-real address instead of an unconfirmed one. NOT YET LIVE-VERIFIED - this is
+# a static-analysis-only fix (see GLOBAL_TROPHY_RESULT_POINTER_ADDRESS's own comment for
+# why the previous "confirmation" of the OLD address doesn't actually hold up) - please
+# report back after testing.
 
 # g_RacerPositionToCupResultTable[8] (EU 0x02154064): converts player_global_rank (0-7)
 # to a CupResult (Gold=0/Silver=1/Bronze=2/Lost=3) - read this table live rather than

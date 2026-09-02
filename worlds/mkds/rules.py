@@ -65,6 +65,26 @@
 # matching how required_race_tracks has always been derived purely from
 # required_cups_in_order.
 #
+# REDESIGNED 2026-08-11, per direct user direction: "if cups, time trials, or missions
+# are on but not required for the goal, they are still randomized and send checks...
+# modes can be on and randomized without counting towards the goal." Split "is this
+# category part of the AP economy" (now purely each category's own RandomizeCups/
+# RandomizeTimeTrial/RandomizeMissionMode option - choose_active_cups/_time_trials/
+# _missions below) from "is this category required for the goal" (now purely the
+# selected Goal + required_*_count - choose_goal_cup_win_target/_time_trial_win_target/
+# _mission_win_target below). Previously ONE function per category (choose_goal_
+# required_cups/_time_trials/_missions, now removed) answered both questions at once by
+# returning (active_list, win_target) together, which meant a category could only ever
+# be active if the Goal happened to use it - turning a category's Randomize option on
+# while the Goal didn't use it had no effect at all. Every consumer of the old
+# world.required_cups_in_order/required_time_trials_in_order/required_missions_in_order
+# attributes (set_rules' access rules, required_locations, items.py's item pool,
+# client.py's send-gates) now reads world.active_cups_in_order/active_time_trials_in_
+# order/active_missions_in_order instead - the full active roster, independent of
+# whether it's goal-required. Only completion_condition below and client.py's
+# _check_goal_complete still care about the required_*_win_count side, and now gate on
+# it explicitly (win_count > 0) rather than inferring "is required" from list emptiness.
+#
 # DESIGN CHANGE (see client.py/items.py): the world can no longer restrict what's
 # selectable in-game at all (an ASM-patch investigation to suppress vanilla's baseline
 # access failed - see NOTES_ARCHIVE.md) - it forces everything unlocked instead, and
@@ -88,62 +108,83 @@ from .items import CHARACTERS, KARTS
 from .locations import CUPS, TRACKS, TRACKS_BY_CUP, MISSIONS
 
 
-def choose_goal_required_cups(world) -> tuple[list[str], int]:
-    """Returns (active_cups, win_target). active_cups is ALL 8 cups if Cups are part of
-    the goal at all, else [] - every cup is always accessible/checkable whenever cups
-    matter for the goal, not a pre-chosen subset (see module docstring). win_target is
-    the number of GOLD cup wins actually needed to satisfy the goal (used by
-    completion_condition below) - all 8 for cups_all, else the configured
-    required_cup_count.
+def choose_active_cups(world) -> list[str]:
+    """Returns ALL 8 cups if Randomize Cups is on this seed, else []. REDESIGNED
+    2026-08-11, per user direction: "if cups, time trials, or missions are on but not
+    required for the goal, they are still randomized and send checks... modes can be on
+    and randomized without counting towards the goal." Whether a category is part of the
+    AP economy at all (real, checkable locations - see module docstring) is now driven
+    PURELY by its own Randomize option, completely independent of whether the selected
+    Goal actually needs that category - see choose_goal_cup_win_target below for the
+    (now separate) goal-requirement side. Previously these two questions were answered
+    by the same function/return value, which meant a category could only ever be active
+    if the Goal happened to use it.
+    """
+    if not world.options.randomize_cups:
+        return []
+    return list(CUPS)
+
+
+def choose_active_time_trials(world) -> list[str]:
+    """Mirrors choose_active_cups exactly, gated on Randomize Time Trial instead."""
+    if not world.options.randomize_time_trial:
+        return []
+    return list(TRACKS)
+
+
+def choose_active_missions(world) -> list[str]:
+    """Mirrors choose_active_cups exactly, gated on Randomize Mission Mode instead."""
+    if not world.options.randomize_mission_mode:
+        return []
+    return list(MISSIONS)
+
+
+def choose_goal_cup_win_target(world) -> int:
+    """How many GOLD cup wins are actually needed to satisfy the goal - 0 if Cups aren't
+    part of the selected Goal at all. Independent of choose_active_cups now (see that
+    function's docstring): a cup can be active (randomized, giving checks) without
+    counting toward this target, if Randomize Cups is on but the Goal doesn't use Cups.
+    MKDSOptions.validate() still forces Randomize Cups on whenever the Goal DOES need
+    Cups, so a nonzero target here can never coexist with an empty active_cups_in_order.
     """
     options = world.options
     goal = options.goal.value
 
     if goal == Goal.option_cups_all:
-        return list(CUPS), len(CUPS)
+        return len(CUPS)
     if goal == Goal.option_cups_count:
-        return list(CUPS), min(options.required_cup_count.value, len(CUPS))
+        return min(options.required_cup_count.value, len(CUPS))
     if goal == Goal.option_combination and options.required_cup_count.value:
-        return list(CUPS), min(options.required_cup_count.value, len(CUPS))
-    return [], 0
+        return min(options.required_cup_count.value, len(CUPS))
+    return 0
 
 
-def choose_goal_required_time_trials(world) -> tuple[list[str], int]:
-    """Returns (active_tracks, win_target), mirroring choose_goal_required_cups exactly.
-    Empty/0 if Time Trial isn't active or isn't part of the goal.
-    """
+def choose_goal_time_trial_win_target(world) -> int:
+    """Mirrors choose_goal_cup_win_target exactly, for Time Trial staff ghosts."""
     options = world.options
     goal = options.goal.value
-
-    if not options.randomize_time_trial:
-        return [], 0
 
     if goal == Goal.option_time_trials_all:
-        return list(TRACKS), len(TRACKS)
+        return len(TRACKS)
     if goal == Goal.option_time_trials_count:
-        return list(TRACKS), min(options.required_time_trial_count.value, len(TRACKS))
+        return min(options.required_time_trial_count.value, len(TRACKS))
     if goal == Goal.option_combination and options.required_time_trial_count.value:
-        return list(TRACKS), min(options.required_time_trial_count.value, len(TRACKS))
-    return [], 0
+        return min(options.required_time_trial_count.value, len(TRACKS))
+    return 0
 
 
-def choose_goal_required_missions(world) -> tuple[list[str], int]:
-    """Returns (active_missions, win_target), mirroring choose_goal_required_cups/
-    _time_trials exactly. Empty/0 if Mission Mode isn't active or isn't part of the goal.
-    """
+def choose_goal_mission_win_target(world) -> int:
+    """Mirrors choose_goal_cup_win_target exactly, for Mission Mode clears."""
     options = world.options
     goal = options.goal.value
 
-    if not options.randomize_mission_mode:
-        return [], 0
-
     if goal == Goal.option_mission_mode_complete:
-        return list(MISSIONS), len(MISSIONS)
+        return len(MISSIONS)
     if goal == Goal.option_missions_count:
-        return list(MISSIONS), min(options.required_mission_count.value, len(MISSIONS))
+        return min(options.required_mission_count.value, len(MISSIONS))
     if goal == Goal.option_combination and options.required_mission_count.value:
-        return list(MISSIONS), min(options.required_mission_count.value, len(MISSIONS))
-    return [], 0
+        return min(options.required_mission_count.value, len(MISSIONS))
+    return 0
 
 
 def choose_character_unlock_order(world) -> list[str]:
@@ -196,15 +237,18 @@ def decide_goal_requirements(world) -> None:
     (see docs/world api.md), so this can't just live inside set_rules() like a simpler
     single-consumer value could.
     """
-    world.required_cups_in_order, world.required_cup_win_count = choose_goal_required_cups(world)
-    world.required_time_trials_in_order, world.required_time_trial_win_count = choose_goal_required_time_trials(world)
-    world.required_missions_in_order, world.required_mission_win_count = choose_goal_required_missions(world)
+    world.active_cups_in_order = choose_active_cups(world)
+    world.active_time_trials_in_order = choose_active_time_trials(world)
+    world.active_missions_in_order = choose_active_missions(world)
+    world.required_cup_win_count = choose_goal_cup_win_target(world)
+    world.required_time_trial_win_count = choose_goal_time_trial_win_target(world)
+    world.required_mission_win_count = choose_goal_mission_win_target(world)
     world.character_unlock_order = choose_character_unlock_order(world)
     world.kart_unlock_order = choose_kart_unlock_order(world)
 
-    world.cup_bootstrap = choose_category_bootstrap(world, world.required_cups_in_order)
-    world.time_trial_bootstrap = choose_category_bootstrap(world, world.required_time_trials_in_order)
-    world.mission_bootstrap = choose_category_bootstrap(world, world.required_missions_in_order)
+    world.cup_bootstrap = choose_category_bootstrap(world, world.active_cups_in_order)
+    world.time_trial_bootstrap = choose_category_bootstrap(world, world.active_time_trials_in_order)
+    world.mission_bootstrap = choose_category_bootstrap(world, world.active_missions_in_order)
 
     # Per Instructions.txt, individual RACE placements are their own check-granting
     # category alongside cup wins ("finishing first in any race... each track can only
@@ -217,22 +261,25 @@ def decide_goal_requirements(world) -> None:
     # GOLD wins, not any individual race within them.
     world.required_race_tracks = {
         track
-        for cup in world.required_cups_in_order
+        for cup in world.active_cups_in_order
         for track in TRACKS_BY_CUP[cup]
     }
     # Cup-to-track assignment is always vanilla (Randomize Cups' track-shuffling modes
     # were removed - see options.py) - TRACKS_BY_CUP is simply correct here, not a
-    # placeholder pending a shuffling feature that no longer exists.
+    # placeholder pending a shuffling feature that no longer exists. Derived from
+    # active_cups_in_order (not a goal-required subset) since 2026-08-11 - a cup that's
+    # randomized but not goal-required still needs its 4 tracks' placement locations to
+    # exist and be checkable (see module docstring's active/required split).
 
     world.required_locations = (
-        {f"{cup} - Win" for cup in world.required_cups_in_order}
-        | {f"{cup} - Silver" for cup in world.required_cups_in_order}
-        | {f"{cup} - Bronze" for cup in world.required_cups_in_order}
+        {f"{cup} - Win" for cup in world.active_cups_in_order}
+        | {f"{cup} - Silver" for cup in world.active_cups_in_order}
+        | {f"{cup} - Bronze" for cup in world.active_cups_in_order}
         | {f"{track} - 1st Place" for track in world.required_race_tracks}
         | {f"{track} - 2nd Place" for track in world.required_race_tracks}
         | {f"{track} - 3rd Place" for track in world.required_race_tracks}
-        | {f"{track} - Staff Ghost Beaten" for track in world.required_time_trials_in_order}
-        | {f"{mission} - Clear" for mission in world.required_missions_in_order}
+        | {f"{track} - Staff Ghost Beaten" for track in world.active_time_trials_in_order}
+        | {f"{mission} - Clear" for mission in world.active_missions_in_order}
     )
 
 
@@ -257,7 +304,7 @@ def set_rules(world) -> None:
         return lambda state: state.has(entry, player)
 
     cup_rule_by_track = {}
-    for cup in world.required_cups_in_order:
+    for cup in world.active_cups_in_order:
         rule = individual_unlock_rule(cup, world.cup_bootstrap)
         for suffix in ("Win", "Silver", "Bronze"):
             set_rule(multiworld.get_location(f"{cup} - {suffix}", player), rule)
@@ -269,11 +316,11 @@ def set_rules(world) -> None:
         for suffix in ("1st Place", "2nd Place", "3rd Place"):
             set_rule(multiworld.get_location(f"{track} - {suffix}", player), rule)
 
-    for track in world.required_time_trials_in_order:
+    for track in world.active_time_trials_in_order:
         rule = individual_unlock_rule(track, world.time_trial_bootstrap)
         set_rule(multiworld.get_location(f"{track} - Staff Ghost Beaten", player), rule)
 
-    for mission in world.required_missions_in_order:
+    for mission in world.active_missions_in_order:
         rule = individual_unlock_rule(mission, world.mission_bootstrap)
         set_rule(multiworld.get_location(f"{mission} - Clear", player), rule)
 
@@ -281,22 +328,32 @@ def set_rules(world) -> None:
     # solver, hints, spoiler playthrough, etc.) - per direct user direction (see module
     # docstring's fifth 2026-08-06 redesign note), completion is checked directly against
     # the REQUIRED locations' own reachability, NOT a received item count. Each leg here
-    # is only added if that category actually has required content - the
-    # choose_goal_required_* functions already return an empty list when a category isn't
-    # part of the selected goal. This is deliberately NOT the same thing as the real-time
-    # trigger that actually ends the player's game: that comes from client.py's
-    # game_watcher (_check_goal_complete), which reads ctx.checked_locations directly
-    # against each category's required win COUNT (the player can stop as soon as N of
-    # them are done, in any order/subset of their choosing) - AP's own logic-state solver
-    # has no way to represent that choice, so this errs toward requiring every required
-    # location reachable (a true superset of the real requirement, never a false one).
+    # is only added if that category actually counts toward the goal
+    # (required_*_win_count > 0 - see choose_goal_cup_win_target/etc.'s own docstrings) -
+    # REDESIGNED 2026-08-11: this is now a DIFFERENT question from "is this category
+    # active" (world.active_cups_in_order/etc. can be non-empty purely because its own
+    # Randomize option is on, with no win count at all - see module docstring's
+    # active/required split). Iterating the full active_*_in_order list within each
+    # already-gated leg is unchanged from before - only the gate itself changed, from
+    # "list is non-empty" (which used to imply goal-required) to an explicit win-count
+    # check (since the list alone no longer implies that). This is deliberately NOT the
+    # same thing as the real-time trigger that actually ends the player's game: that
+    # comes from client.py's game_watcher (_check_goal_complete), which reads
+    # ctx.mkds_goal_confirmed_locations directly against each category's required win
+    # COUNT (the player can stop as soon as N of them are done, in any order/subset of
+    # their choosing) - AP's own logic-state solver has no way to represent that choice,
+    # so this errs toward requiring every ACTIVE location in a goal-required category
+    # reachable (a true superset of the real requirement, never a false one).
     conditions = []
-    for cup in world.required_cups_in_order:
-        conditions.append(lambda state, name=f"{cup} - Win": state.can_reach_location(name, player))
-    for track in world.required_time_trials_in_order:
-        conditions.append(lambda state, name=f"{track} - Staff Ghost Beaten": state.can_reach_location(name, player))
-    for mission in world.required_missions_in_order:
-        conditions.append(lambda state, name=f"{mission} - Clear": state.can_reach_location(name, player))
+    if world.required_cup_win_count > 0:
+        for cup in world.active_cups_in_order:
+            conditions.append(lambda state, name=f"{cup} - Win": state.can_reach_location(name, player))
+    if world.required_time_trial_win_count > 0:
+        for track in world.active_time_trials_in_order:
+            conditions.append(lambda state, name=f"{track} - Staff Ghost Beaten": state.can_reach_location(name, player))
+    if world.required_mission_win_count > 0:
+        for mission in world.active_missions_in_order:
+            conditions.append(lambda state, name=f"{mission} - Clear": state.can_reach_location(name, player))
 
     if conditions:
         multiworld.completion_condition[player] = lambda state: all(condition(state) for condition in conditions)
