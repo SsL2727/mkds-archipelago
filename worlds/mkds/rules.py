@@ -236,19 +236,46 @@ def decide_goal_requirements(world) -> None:
     lifecycle order is generate_early -> create_regions -> create_items -> set_rules
     (see docs/world api.md), so this can't just live inside set_rules() like a simpler
     single-consumer value could.
-    """
-    world.active_cups_in_order = choose_active_cups(world)
-    world.active_time_trials_in_order = choose_active_time_trials(world)
-    world.active_missions_in_order = choose_active_missions(world)
-    world.required_cup_win_count = choose_goal_cup_win_target(world)
-    world.required_time_trial_win_count = choose_goal_time_trial_win_target(world)
-    world.required_mission_win_count = choose_goal_mission_win_target(world)
-    world.character_unlock_order = choose_character_unlock_order(world)
-    world.kart_unlock_order = choose_kart_unlock_order(world)
 
-    world.cup_bootstrap = choose_category_bootstrap(world, world.active_cups_in_order)
-    world.time_trial_bootstrap = choose_category_bootstrap(world, world.active_time_trials_in_order)
-    world.mission_bootstrap = choose_category_bootstrap(world, world.active_missions_in_order)
+    Universal Tracker support: everything decided here is exposed via fill_slot_data(),
+    and on a UT re-generation `world.multiworld.re_gen_passthrough[world.game]` carries
+    that same slot_data back in. Reusing it instead of calling choose_category_bootstrap/
+    choose_character_unlock_order/choose_kart_unlock_order again is required, not just an
+    optimization - those call world.random, and UT's re-generation doesn't replay the
+    original generation's exact random call sequence, so re-rolling them here would pick a
+    DIFFERENT bootstrap cup/character/kart order than the one actually placed, making UT's
+    recomputed logic disagree with the real server (see world dev FAQ's Universal Tracker
+    section for the general pattern this follows).
+    """
+    passthrough = None
+    if hasattr(world.multiworld, "re_gen_passthrough"):
+        passthrough = world.multiworld.re_gen_passthrough.get(world.game)
+
+    if passthrough is not None:
+        world.active_cups_in_order = passthrough["active_cups_in_order"]
+        world.active_time_trials_in_order = passthrough["active_time_trials_in_order"]
+        world.active_missions_in_order = passthrough["active_missions_in_order"]
+        world.required_cup_win_count = passthrough["required_cup_win_count"]
+        world.required_time_trial_win_count = passthrough["required_time_trial_win_count"]
+        world.required_mission_win_count = passthrough["required_mission_win_count"]
+        world.character_unlock_order = passthrough["character_unlock_order"]
+        world.kart_unlock_order = passthrough["kart_unlock_order"]
+        world.cup_bootstrap = passthrough["cup_bootstrap"]
+        world.time_trial_bootstrap = passthrough["time_trial_bootstrap"]
+        world.mission_bootstrap = passthrough["mission_bootstrap"]
+    else:
+        world.active_cups_in_order = choose_active_cups(world)
+        world.active_time_trials_in_order = choose_active_time_trials(world)
+        world.active_missions_in_order = choose_active_missions(world)
+        world.required_cup_win_count = choose_goal_cup_win_target(world)
+        world.required_time_trial_win_count = choose_goal_time_trial_win_target(world)
+        world.required_mission_win_count = choose_goal_mission_win_target(world)
+        world.character_unlock_order = choose_character_unlock_order(world)
+        world.kart_unlock_order = choose_kart_unlock_order(world)
+
+        world.cup_bootstrap = choose_category_bootstrap(world, world.active_cups_in_order)
+        world.time_trial_bootstrap = choose_category_bootstrap(world, world.active_time_trials_in_order)
+        world.mission_bootstrap = choose_category_bootstrap(world, world.active_missions_in_order)
 
     # Per Instructions.txt, individual RACE placements are their own check-granting
     # category alongside cup wins ("finishing first in any race... each track can only
