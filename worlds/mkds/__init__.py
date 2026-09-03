@@ -39,6 +39,15 @@ class MKDSWorld(World):
     game = "Mario Kart DS"
     web = MKDSWebWorld()
 
+    # Universal Tracker support: without this, UT reconstructs the world from a generic
+    # yaml-less multiworld it built once up front, rather than from THIS seed's actual
+    # slot_data - decide_goal_requirements' re_gen_passthrough handling (rules.py) never
+    # even runs, so it recomputes a completely different bootstrap cup/track/mission than
+    # what was actually placed. Setting this makes UT regenerate per-seed via
+    # multiworld.re_gen_passthrough instead (see worlds/tracker/TrackerCore.py's
+    # initalize_tracker_core - REGEN_WORLDS is keyed off exactly this attribute).
+    ut_can_gen_without_yaml = True
+
     options_dataclass = MKDSOptions
     options: MKDSOptions  # type: ignore
 
