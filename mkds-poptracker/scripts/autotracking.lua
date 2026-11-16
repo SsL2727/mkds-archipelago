@@ -308,6 +308,30 @@ end
 -- items above (this pack has no live-tested confirmation either way) - flagged honestly
 -- rather than claimed working, matching this file's own established practice (see module
 -- docstring).
+--
+-- REAL BUG FIXED 2026-11-16 (package_version 0.22.0) - THE reason the "X/Y" progress
+-- counters never updated: this function called obj:SetOverlay(...) on a location
+-- SECTION. SetOverlay only exists on items (LuaItem/JsonItem); a LocationSection has no
+-- such method (PopTracker's own api/lua/definition/poptracker.lua lists exactly
+-- Owner/ChestCount/AvailableChestCount/AccessibilityLevel/FullID/Highlight), so the call
+-- raised "attempt to call a nil value" and aborted whichever handler was running:
+--   * onClear calls this for the seed's bootstrap cup BEFORE its sync_all_checked_state()
+--     call, so on any seed with Cups randomized the connect-time resync never ran at all;
+--   * sync_all_checked_state called this for every already-won cup BEFORE reaching
+--     update_all_progress_displays(), so once any cup was won, every later location
+--     check aborted before the counters were redrawn.
+-- Sections can't carry text, so the cup "needed" marker now uses the section Highlight
+-- property instead (PopTracker 0.32.0+), set through pcall so an older PopTracker simply
+-- shows no marker rather than failing.
+local function set_section_highlight(obj, wanted)
+    if Highlight == nil then
+        return  -- PopTracker older than 0.32.0
+    end
+    pcall(function()
+        obj.Highlight = wanted and Highlight.Priority or Highlight.None
+    end)
+end
+
 local function update_cup_needed_overlay(cup_name)
     local obj = Tracker:FindObjectForCode("@" .. cup_name .. "/Win")
     if obj == nil then
@@ -315,11 +339,7 @@ local function update_cup_needed_overlay(cup_name)
     end
     local unlocked = cup_unlocked[cup_name] == true
     local checked = obj.AvailableChestCount == 0
-    if unlocked and not checked and is_category_required("cups") then
-        obj:SetOverlay("!")
-    else
-        obj:SetOverlay("")
-    end
+    set_section_highlight(obj, unlocked and not checked and is_category_required("cups"))
 end
 
 local function onItemReceived(index, item_id, item_name, player_number)
@@ -401,8 +421,47 @@ end
 -- onLocationChecked no longer looks at its own event's payload at all beyond triggering a
 -- resync, since the full authoritative set is strictly more trustworthy than any single
 -- event.
+--
+-- 2026-11-16: the progress counters are now computed and drawn FIRST, in their own pass,
+-- before any per-object update - so nothing that goes wrong further down can ever leave
+-- them stale again (see update_cup_needed_overlay for the bug that used to do exactly
+-- that). Location ids delivered by onLocationChecked are also remembered in
+-- event_checked_ids and merged in, so a count never depends on whether
+-- Archipelago.CheckedLocations already includes the location whose event is being
+-- handled.
+local event_checked_ids = {}
+
+local function all_checked_ids()
+    local ids = {}
+    -- nil on PopTracker installs older than 0.25.2 (see manifest.json's min_poptracker_
+    -- version) - fails safe to "only what this session's own events reported".
+    local checked = Archipelago.CheckedLocations
+    if checked ~= nil then
+        for _, location_id in ipairs(checked) do
+            ids[location_id] = true
+        end
+    end
+    for location_id, _ in pairs(event_checked_ids) do
+        ids[location_id] = true
+    end
+    return ids
+end
+
 local function sync_all_checked_state()
+    local checked_ids = all_checked_ids()
+
     progress_checked_counts = { cups = 0, time_trial = 0, missions = 0 }
+    for location_id, _ in pairs(checked_ids) do
+        -- Only top-tier locations (cup "- Win", track "- Staff Ghost Beaten", mission
+        -- "- Clear") appear in this table (see generate_pack.py) - Silver/Bronze/race
+        -- placements never bump a progress counter, matching what worlds/mkds/rules.py's
+        -- completion_condition and client.py's _check_goal_complete actually count.
+        local category = LOCATION_ID_TO_PROGRESS_CATEGORY[location_id]
+        if category ~= nil then
+            progress_checked_counts[category] = progress_checked_counts[category] + 1
+        end
+    end
+    update_all_progress_displays()
 
     for _, entry in pairs(LOCATION_NAME_TO_SECTION) do
         mark_section_unchecked(entry.location, entry.section)
@@ -415,38 +474,31 @@ local function sync_all_checked_state()
         end
     end
 
-    -- nil on PopTracker installs older than 0.25.2 (see manifest.json's min_poptracker_
-    -- version) - fails safe to "nothing confirmed checked yet" rather than erroring.
-    local checked = Archipelago.CheckedLocations
-    if checked ~= nil then
-        for _, location_id in ipairs(checked) do
-            local section_entry = LOCATION_ID_TO_SECTION[location_id]
-            if section_entry ~= nil then
-                mark_section_checked(section_entry.location, section_entry.section)
-                if section_entry.section == "Win" and CUP_NAME_SET[section_entry.location] then
-                    update_cup_needed_overlay(section_entry.location)
-                end
-            end
-            local stage_entry = LOCATION_ID_TO_ITEM_STAGE[location_id]
-            if stage_entry ~= nil then
-                set_item_stage_checked(stage_entry.code, stage_entry.stage)
-            end
-            -- Only top-tier locations (cup "- Win", track "- Staff Ghost Beaten",
-            -- mission "- Clear") appear in this table (see generate_pack.py) -
-            -- Silver/Bronze/race placements never bump a progress counter, matching what
-            -- worlds/mkds/rules.py's completion_condition and client.py's
-            -- _check_goal_complete actually count.
-            local category = LOCATION_ID_TO_PROGRESS_CATEGORY[location_id]
-            if category ~= nil then
-                progress_checked_counts[category] = progress_checked_counts[category] + 1
-            end
+    for location_id, _ in pairs(checked_ids) do
+        local section_entry = LOCATION_ID_TO_SECTION[location_id]
+        if section_entry ~= nil then
+            mark_section_checked(section_entry.location, section_entry.section)
+        end
+        local stage_entry = LOCATION_ID_TO_ITEM_STAGE[location_id]
+        if stage_entry ~= nil then
+            set_item_stage_checked(stage_entry.code, stage_entry.stage)
         end
     end
 
-    update_all_progress_displays()
+    -- Unlocked-but-not-completed markers, rebuilt for everything (the reset above
+    -- cleared them): Time Trial/Mission "!" overlays and the cup Win highlights.
+    for code, _ in pairs(PROGRESSIVE_ITEM_CATEGORY) do
+        update_needed_overlay(code)
+    end
+    for cup_name, _ in pairs(CUP_NAME_SET) do
+        update_cup_needed_overlay(cup_name)
+    end
 end
 
 local function onLocationChecked(location_id, location_name)
+    if location_id ~= nil then
+        event_checked_ids[location_id] = true
+    end
     sync_all_checked_state()
 end
 
@@ -554,6 +606,9 @@ local function onClear(slot_data)
 
     slot_data = slot_data or {}
     cached_slot_data = slot_data
+    -- A (re)connect delivers the full Archipelago.CheckedLocations snapshot, so ids
+    -- remembered from the previous connection's events (possibly another seed's) go.
+    event_checked_ids = {}
     activate_free_entry(slot_data, "character_unlock_order")
     activate_free_entry(slot_data, "kart_unlock_order")
     activate_bootstrap_progressive(slot_data, "time_trial_bootstrap")

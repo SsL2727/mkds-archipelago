@@ -290,6 +290,11 @@ RACE_MODE_BATTLE = 2        # RaceMode_Battle
 RACE_MODE_VS = 3            # RaceMode_VS
 RACE_MODE_MISSION_RUN = 4   # RaceMode_MissionRun
 RACE_MODE_NET = 5           # RaceMode_Net
+# The modes whose races can never be part of a Grand Prix cup attempt - see client.py's
+# _check_race_result.
+NON_GRAND_PRIX_RACE_MODES = (
+    RACE_MODE_TIME_TRIAL, RACE_MODE_BATTLE, RACE_MODE_VS, RACE_MODE_MISSION_RUN, RACE_MODE_NET,
+)
 
 DRIVERCONFIG_SIZE = 0x30
 DRIVERCONFIG_OFFSET_CHARACTER_ID = 0x0        # u32 - which character driver N is using
@@ -538,6 +543,63 @@ CUP_RESULT_GOLD = 0
 CUP_RESULT_SILVER = 1
 CUP_RESULT_BRONZE = 2
 CUP_RESULT_LOST = 3
+# The table above is static ROM data and has only ever read `00 01 02 03 03 03 03 03`,
+# so client.py indexes this copy instead of spending a memory read on it every cup.
+CUP_RESULT_BY_RANK = (
+    CUP_RESULT_GOLD, CUP_RESULT_SILVER, CUP_RESULT_BRONZE, CUP_RESULT_LOST,
+    CUP_RESULT_LOST, CUP_RESULT_LOST, CUP_RESULT_LOST, CUP_RESULT_LOST,
+)
+
+# --- Cup result, TAKE THREE (StructB488) - what client.py actually reads since 0.28.0 ---
+# Found 2026-11-16 by disassembling this exact EU ROM's ARM9 binary (decompressed from
+# the cartridge image, cross-referenced with mkds-re's symbol map), after Mushroom Cup
+# kept failing to send through every StructM-based fix:
+#
+# * g_GlobalM (above) is written in exactly one place - InstanceStructM, when a trophy
+#   ceremony starts - and is never reset. Its only other reference is a reader
+#   (HandleEarnedSecrets). After the first ceremony of a session it is a dangling pointer
+#   into freed heap memory, and whatever the game allocates there next is what the old
+#   client read as (cup_idx, player_rank). Zeroed memory = (0, 0) = "Mushroom Cup, 1st".
+# * InstanceStructM doesn't compute anything itself: it copies cup_idx from
+#   [g_GlobalB488]+0x84 and player_global_rank from [g_GlobalB488]+0x7C.
+# * Those are written by the Grand Prix branch of the end-of-race scene dispatcher (EU
+#   0x02045BD4, reached from 0x0203A520's "event 8" case when race_mode is GrandPrix),
+#   all in one frame: +0x7C = the player's overall standing minus 1, +0x80 = gp_rank,
+#   +0x84/+0x88/+0x8C = cup_idx/cc_type/is_mirror copied from RaceConfig, +0x90/+0x94 =
+#   the player's character/kart ids copied from RaceConfig.racer_entries[player], +0x98 =
+#   the four race times, +0xA8 = total rank points. If the standing is worse than 3rd
+#   the handler stops there and no ceremony scene is loaded at all.
+#
+# StructB488 itself (0x130 bytes, mkds-re) is a persistent game-session struct - zero-
+# filled once at boot by CreateGlobalB488 and never freed - so unlike StructM there is no
+# lifetime to get wrong. g_GlobalB488 is a pointer TO it (dereference, same convention as
+# every other g_Global* here). The cup select menu also writes cup_idx/cc_type/is_mirror,
+# which is why client.py only treats a change in the OTHER fields as "a cup finished".
+GLOBAL_B488_POINTER_ADDRESS = 0x0217B488
+B488_OFFSET_PLAYER_GLOBAL_RANK = 0x7C       # s32 - overall GP standing, 0 = 1st
+B488_OFFSET_GP_RANK = 0x80                  # u32 - the star/letter rating, not read
+B488_OFFSET_CUP_IDX = 0x84                  # u32 - 0-7, same order as locations.CUPS
+B488_OFFSET_CC_TYPE = 0x88                  # u32 - not read
+B488_OFFSET_IS_MIRROR = 0x8C                # u32 - not read
+B488_OFFSET_PLAYER_CHARACTER_ID = 0x90      # u32 - CHARACTER_ID_TO_NAME
+B488_OFFSET_PLAYER_KART_ID = 0x94           # u32 - KART_ID_TO_NAME
+B488_OFFSET_TIMES = 0x98                    # RaceTime[4] (4 bytes each)
+B488_OFFSET_PLAYER_TOTAL_RANKPOINTS = 0xA8  # u16
+B488_GP_RESULT_BLOCK_SIZE = 0xAA - B488_OFFSET_PLAYER_GLOBAL_RANK  # one read covers all of the above
+
+MAIN_RAM_RANGE = (0x02000000, 0x02400000)  # NDS main RAM - plausibility check for non-heap pointers
+
+# --- Mission Mode result (same disassembly pass, 2026-11-16) ----------------------------
+# The routine that marks a mission beaten in the save file (EU 0x0203B230) tests exactly:
+# race_mode == MissionRun, IsRacerFinishedRace(RaceConfig.player_driver_id) - i.e. that
+# driver's DRIVERSTATUS_OFFSET_RACE_FINISH_STATUS is 1, 2 or 3 - and RaceStatus.mission_
+# result == 0. mission_result's only writer (EU 0x0203E788) stores 0 for a clear and a
+# non-zero code (4 from the mission-rules checker) for a failure, before marking the
+# driver finished. RACESTATUS_OFFSET_MISSION_WIN_DELAY_COUNTER, which client.py used to
+# poll, is just the frame counter for the pause that follows on ONE of the paths that end
+# a mission (it counts up to RaceConfig.mission_win_delay, +0x38) - not a result.
+DRIVER_FINISHED_STATUSES = (1, 2, 3)
+MISSION_RESULT_CLEARED = 0
 
 # --- Character/kart identity (mkds-re's CharacterId/KartId enums, confirmed data) ------
 # DESIGN CHANGE: rather than trying to suppress vanilla's always-available baseline

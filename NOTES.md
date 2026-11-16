@@ -1055,6 +1055,63 @@ Rebuilt and delivered as `world_version` `0.27.0` - verified the same way as the
 rounds (unit tests 82/82 twice, a real `Generate.py` run against the isolated packaged
 apworld, full relocate-and-reload check).
 
+**2026-11-16: `world_version` `0.28.0` / `package_version` `0.22.0` - cup and mission
+detection rebuilt on the game's own result records, found by disassembling the ROM.**
+Reports: "Mushroom Cup and Mission 3-5 don't send checks upon completion, and the
+poptracker progress towards goal counters don't work." Method this time: the EU ROM's ARM9
+binary was decompressed (BLZ) straight out of the cartridge image and disassembled
+(capstone, with `mkds-eu-symbols.x` as the symbol map) to read what the game itself does
+when a cup or mission ends, instead of inferring it from polled memory. Everything below is
+static analysis plus simulation - **not yet confirmed in a live BizHawk session.**
+
+1. **Mushroom Cup.** `g_GlobalM` (the trophy-ceremony `StructM` pointer every fix since
+   2026-08-12 read) has exactly one writer in the whole binary, `InstanceStructM`, and
+   nothing ever clears it. After the first ceremony of a session it dangles into freed heap
+   memory; whatever lands there is read as `(cup_idx, player_rank)`, and zeroed memory is
+   `(0, 0)` = Mushroom Cup, 1st. The earlier "EIGHTH bug" fix only covered a garbage read
+   *before* any Mushroom Cup race; the same read arriving *during* the cup (after race 1,
+   when `mkds_current_cup_idx` is already 0) still got confirmed, failed track validation,
+   and permanently consumed the `(0, 0)` dedup slot. `InstanceStructM` merely copies its
+   values out of `StructB488` (`g_GlobalB488`, a persistent struct zeroed once at boot and
+   never freed), which the Grand Prix branch of the end-of-race dispatcher (`0x02045BD4`)
+   fills in one frame: standing, cup, cc, mirror, the player's character/kart ids, four race
+   times, rank points. `_check_cup_result` now reads that, triggered by the result fields
+   changing (the cup-select menu also writes the cup/cc fields, so those are excluded from
+   the trigger). No pointer lifetime, no value-pair dedup - re-winning a cup with the same
+   placement works too, which the old dedup also silently blocked. Track validation is kept.
+   `game_watcher` now runs the cup check *before* the race check. Also found:
+   `g_GlobalTrophyResult = 0x0217B200` **is** in `mkds-eu-symbols.x` (the 2026-08-12 note
+   above says that address isn't a real symbol - it was only searched for in the `.h`).
+2. **Mission 3-5.** The save routine that marks a mission beaten (`0x0203B230`) tests
+   `race_mode == MissionRun`, player `race_finish_status` in {1, 2, 3}, and
+   `RaceStatus.mission_result == 0`. `mission_win_delay_counter`, which the client polled,
+   is only the frame counter for the post-clear pause on one of the mission-ending code
+   paths, is never reset on a recycled `RaceStatus` (the whole "check sends on mission
+   start" saga), and the 20-poll grace period added to cope with that dropped any mission
+   cleared and exited within ~15 s of loading. `_check_mission_result` now uses the game's
+   test, with a "seen in progress first" arm instead of timing. Which of the two failure
+   modes Mission 3-5 specifically hit was not determined - the new test doesn't depend on
+   either.
+3. **PopTracker counters.** `update_cup_needed_overlay` called `:SetOverlay` on a location
+   *section*; only items have that method, so it raised a Lua error that aborted `onClear`
+   before its resync (any seed with Cups on) and aborted `sync_all_checked_state` before the
+   counters were drawn (once any cup was won). Reproduced and verified fixed by running
+   `autotracking.lua` under `lupa` against a mock of PopTracker's API. The cup marker is now
+   a section `Highlight`. Same pass: the Time Trial/Mission "!" overlays are rebuilt after a
+   resync instead of being wiped by it.
+4. **Found along the way.** (a) Every detector treated `ctx.send_msgs` as delivery, but it
+   silently does nothing with no open socket, and these events are one-shot - a check
+   detected during a connection blip was lost. All sends now go through `_send_checks`
+   (records to `ctx.locations_checked` and the on-disk set first) with a periodic re-send of
+   anything unacknowledged. (b) `_check_race_result` never looked at `race_mode`, so VS
+   races sent Grand Prix placement checks; now Grand Prix only. (c) `CLIENT_GOAL` is now
+   also re-sent on reconnect (`ctx.finished_game`).
+
+Verified: 82 existing tests + 16 new `test/test_client.py` simulations (fake memory driving
+the real client code through each reported scenario), a real `Generate.py` run, and the
+`lupa` harness above. The repo-root `*.py`/`_bizhawk/` copies are stale August uploads,
+not what gets packaged - `worlds/mkds/` is the source.
+
 ## Check-validity enforcement (replaced the ASM-patch approach)
 
 After the ASM-patch investigation below found no way to suppress vanilla's baseline
