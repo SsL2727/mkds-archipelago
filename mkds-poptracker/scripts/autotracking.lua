@@ -176,11 +176,21 @@ local progressive_unlocked = {}
 
 -- RESTORED 2026-11-17 (package_version 0.23.0), per direct user report: "0.22.0 doesn't
 -- display Time Trials and Missions correctly. Pack 0.13.0 does. Make 0.22.0 have the
--- same locked, unlocked, cleared logic as 0.13.0." Time Trial/Mission items are back to
--- 0.13.0's three stages (items.json): 0 = locked (grey icon), 1 = unlocked (full-colour
--- icon), 2 = cleared. Receiving the unlock item (or it being the seed's free bootstrap
--- entry) raises the stage to 1; checking the location raises it to 2 - exactly 0.13.0's
--- onItemReceived/activate_bootstrap_progressive/set_item_stage_checked behaviour.
+-- same locked, unlocked, cleared logic as 0.13.0." Lua CurrentStage values 0/1/2 =
+-- locked/unlocked/cleared, exactly as in the user's working "0.13.0" pack.
+--
+-- IMPORTANT (corrected in 0.24.0, after 0.23.0 got this wrong): items.json defines only
+-- TWO stages per Time Trial/Mission item - [course/mission icon, cleared icon] - and
+-- that is correct. A progressive item with PopTracker's default "allow_disabled": true
+-- gets an extra built-in "off" step, and Lua's CurrentStage counts it:
+--   CurrentStage 0 -> off (stage 0's icon drawn greyed)  = locked
+--   CurrentStage 1 -> stages[0], full colour              = unlocked
+--   CurrentStage 2 -> stages[1], the cleared icon          = cleared
+-- (Confirmed from PopTracker's own autosave, which stores [enabled, stage index].)
+-- 0.23.0 added a third, explicitly grey image as stages[0], which shifted every state
+-- one image: unlocked items showed the grey image and cleared items the plain icon.
+-- Receiving the unlock item (or it being the seed's free bootstrap entry) raises
+-- CurrentStage to 1; checking the location raises it to 2.
 -- progressive_unlocked is still kept alongside, so a full resync can restore stage 1
 -- (rather than 0) for everything already unlocked.
 local STAGE_LOCKED = 0
