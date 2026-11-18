@@ -174,6 +174,27 @@ local cup_unlocked = {}
 -- on every onClear, same as cup_unlocked.
 local progressive_unlocked = {}
 
+-- RESTORED 2026-11-17 (package_version 0.23.0), per direct user report: "0.22.0 doesn't
+-- display Time Trials and Missions correctly. Pack 0.13.0 does. Make 0.22.0 have the
+-- same locked, unlocked, cleared logic as 0.13.0." Time Trial/Mission items are back to
+-- 0.13.0's three stages (items.json): 0 = locked (grey icon), 1 = unlocked (full-colour
+-- icon), 2 = cleared. Receiving the unlock item (or it being the seed's free bootstrap
+-- entry) raises the stage to 1; checking the location raises it to 2 - exactly 0.13.0's
+-- onItemReceived/activate_bootstrap_progressive/set_item_stage_checked behaviour.
+-- progressive_unlocked is still kept alongside, so a full resync can restore stage 1
+-- (rather than 0) for everything already unlocked.
+local STAGE_LOCKED = 0
+local STAGE_UNLOCKED = 1
+local STAGE_CLEARED = 2
+
+local function mark_progressive_unlocked(code)
+    progressive_unlocked[code] = true
+    local obj = Tracker:FindObjectForCode(code)
+    if obj ~= nil and obj.CurrentStage < STAGE_UNLOCKED then
+        obj.CurrentStage = STAGE_UNLOCKED
+    end
+end
+
 -- Called from locations/cups.json's "$mkds_cup_accessible|<name>" access rule - must be
 -- a GLOBAL function (not local) for PopTracker's $-rule dispatch to find it by name.
 function mkds_cup_accessible(cup_name)
@@ -294,7 +315,7 @@ local function update_needed_overlay(code)
     if obj == nil then
         return
     end
-    if progressive_unlocked[code] == true and obj.CurrentStage == 0 and is_category_required(category) then
+    if progressive_unlocked[code] == true and obj.CurrentStage < STAGE_CLEARED and is_category_required(category) then
         obj:SetOverlay("!")
     else
         obj:SetOverlay("")
@@ -367,7 +388,7 @@ local function onItemReceived(index, item_id, item_name, player_number)
         -- bumps .CurrentStage - there's nothing to bump to (stage 0 covers "not
         -- completed" regardless of locked/unlocked; stage 1 is "completed"). Just
         -- record the item as received for update_needed_overlay's own "!" check.
-        progressive_unlocked[code] = true
+        mark_progressive_unlocked(code)
         update_needed_overlay(code)
     else
         obj.Active = true
@@ -469,7 +490,8 @@ local function sync_all_checked_state()
     for _, entry in pairs(LOCATION_NAME_TO_ITEM_STAGE) do
         local obj = Tracker:FindObjectForCode(entry.code)
         if obj ~= nil then
-            obj.CurrentStage = 0
+            -- Back to locked/unlocked; the checked pass below re-applies "cleared".
+            obj.CurrentStage = progressive_unlocked[entry.code] and STAGE_UNLOCKED or STAGE_LOCKED
             obj:SetOverlay("")
         end
     end
@@ -538,7 +560,7 @@ local function activate_bootstrap_progressive(slot_data, key_name)
     if code == nil then
         return
     end
-    progressive_unlocked[code] = true
+    mark_progressive_unlocked(code)
     update_needed_overlay(code)
 end
 
